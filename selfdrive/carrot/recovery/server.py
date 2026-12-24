@@ -436,7 +436,7 @@ body {
 </head>
 <body>
 <div class="shell">
-  <h1 class="head">carrot recovery</h1>
+  <h1 class="head">LXXNATIC recovery</h1>
   <div class="menus">
     <div class="menu-wrap">
       <button class="menu-trigger" data-menu="git">
@@ -741,7 +741,7 @@ async function clickResetRepo() {
   if (!choice) return;
   const ok = await confirmDialog(
     "Confirm reset",
-    "Branch: " + choice + "\\nRemote: ajouatom/openpilot.git\\n\\nThis cannot be undone.",
+    "Branch: " + choice + "\\nRemote: lxxnatic/openpilot.git\\n\\nThis cannot be undone.",
     { confirmLabel: "Reset", danger: true },
   );
   if (!ok) return;
@@ -928,7 +928,7 @@ def _git_command(action: str, payload: dict) -> str | None:
       # refs so a corrupt ref can't block fetch, then FORCE the branch to the
       # remote ('&&' chain stops only on a real failure).
       "find .git -type f -name '*.lock' -delete 2>/dev/null; "
-      "git remote set-url origin https://github.com/ajouatom/openpilot.git 2>/dev/null; "
+      "git remote set-url origin https://github.com/lxxnatic/openpilot.git 2>/dev/null; "
       "git merge --abort 2>/dev/null; git rebase --abort 2>/dev/null; "
       "git cherry-pick --abort 2>/dev/null; git revert --abort 2>/dev/null; "
       "git am --abort 2>/dev/null; git bisect reset 2>/dev/null; "
@@ -1032,7 +1032,7 @@ def _tmux_control(action: str) -> None:
 
 
 class RecoveryHandler(BaseHTTPRequestHandler):
-  server_version = "CarrotRecovery/1.0"
+  server_version = "LXXNATICRecovery/1.0"
 
   def log_message(self, fmt: str, *args) -> None:
     print("[recovery]", self.address_string(), fmt % args)

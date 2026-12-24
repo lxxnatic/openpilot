@@ -62,7 +62,7 @@ function rtcPeerTransactionIsCurrent(pc) {
 }
 
 class CarrotVisionStreamBusyError extends Error {
-  constructor(message = "Carrot Vision is active on another device.") {
+  constructor(message = "LXXNATIC Vision is active on another device.") {
     super(message);
     this.name = "CarrotVisionStreamBusyError";
     this.code = RTC_STREAM_BUSY_CODE;
@@ -748,7 +748,7 @@ function rtcMarkOwnershipBusy(message = "") {
   stopRtcPerfPolling();
   setCarrotVisionPhase(CARROT_VISION_PHASE.BUSY, {
     reason: "vision stream busy",
-    statusText: getUIText("vision_stream_busy", "Carrot Vision is active on another device."),
+    statusText: getUIText("vision_stream_busy", "LXXNATIC Vision is active on another device."),
     detailText: "",
     rtc: { state: "busy", pending: false, liveTrack: false, pcLabel: "none", trackSeen: false },
     updateRtcStatus: true,

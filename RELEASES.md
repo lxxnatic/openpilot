@@ -1,3 +1,9 @@
+LXXNATIC (2026-12-24)
+========================
+* Initial LXXNATIC rebrand based on huni6/openpilot (cluster_egpu)
+* Rebrand device UI, web UI, translations, settings labels, update notes, and documentation to LXXNATIC
+* Retarget hardcoded git remotes and commit links to lxxnatic/openpilot and disable built-in upstream Discord webhooks
+
 carrot (2026-06-22)
 ========================
 * Update comma 4 system components (AGNOS, camera pipeline, and model runtime)

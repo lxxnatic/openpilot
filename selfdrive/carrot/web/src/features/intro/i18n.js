@@ -60,7 +60,7 @@ globalThis.CarrotIntroI18n = {
     legalAck: "확인했습니다",
 
     outTitle: "준비됐어요",
-    outSub: "궁금한 점은 언제든\n당근서버에 물어보세요.",
+    outSub: "궁금한 점은 언제든\nLXXNATIC 저장소에서 확인하세요.",
     start: "시작하기",
     previewDone: "미리보기 닫기",
 
@@ -94,7 +94,7 @@ globalThis.CarrotIntroI18n = {
     p1d: "On ADAS or radar · corner radar too",
 
     p2: "Camera long",
-    p2d: "On the camera only · CarrotPilot drives accel",
+    p2d: "On the camera only · LXXNATIC drives accel",
 
     p3: "Stock",
     p3d: "Stock SCC drives accel · steering only",
@@ -108,7 +108,7 @@ globalThis.CarrotIntroI18n = {
     legalAck: "I understand",
 
     outTitle: "You're all set",
-    outSub: "Questions? Just ask\non the Carrot server.",
+    outSub: "Questions? Check the\nLXXNATIC repository.",
     start: "Start",
     previewDone: "Close preview",
 
@@ -142,7 +142,7 @@ globalThis.CarrotIntroI18n = {
     p1d: "接至 ADAS 或雷达 · 含角雷达",
 
     p2: "摄像头纵向",
-    p2d: "仅接至摄像头 · 当根领航负责加减速",
+    p2d: "仅接至摄像头 · LXXNATIC 负责加减速",
 
     p3: "原厂",
     p3d: "加减速交给原厂 SCC · 仅转向",
@@ -156,7 +156,7 @@ globalThis.CarrotIntroI18n = {
     legalAck: "我已知悉",
 
     outTitle: "准备就绪",
-    outSub: "有任何疑问\n欢迎在当根服务器提问。",
+    outSub: "有任何疑问\n欢迎查看 LXXNATIC 仓库。",
     start: "开始",
     previewDone: "关闭预览",
 

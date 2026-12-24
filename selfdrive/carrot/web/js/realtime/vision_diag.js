@@ -416,7 +416,7 @@
   function dump() {
     const conn = navigator.connection || {};
     const head = [
-      "# Carrot Vision diagnostic log",
+      "# LXXNATIC Vision diagnostic log",
       "# exported: " + new Date().toISOString(),
       "# ua: " + navigator.userAgent,
       "# viewport: " + window.innerWidth + "x" + window.innerHeight + " dpr=" + window.devicePixelRatio,
@@ -559,7 +559,7 @@
 
   function dumpConsole() {
     return [
-      "# Carrot Vision browser console",
+      "# LXXNATIC Vision browser console",
       "# exported: " + new Date().toISOString(),
       "# ua: " + navigator.userAgent,
       "# entries: " + consoleEntries.length,
@@ -700,7 +700,7 @@
     btn.id = "carrotDiagBtn";
     btn.type = "button";
     btn.textContent = "LOG⤓";
-    btn.setAttribute("aria-label", "Download Carrot Vision diagnostic log");
+    btn.setAttribute("aria-label", "Download LXXNATIC Vision diagnostic log");
     const s = btn.style;
     s.position = "fixed";
     s.left = "8px";

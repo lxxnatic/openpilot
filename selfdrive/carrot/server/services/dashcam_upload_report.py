@@ -93,7 +93,7 @@ def upload_message_lines(payload: dict[str, Any], max_results: int | None = None
   commit = str(meta.get("commit") or "").strip()
   commit_date = meta.get("commitDate") or "unknown"
   commit_text = (
-    f"[{commit}](https://github.com/ajouatom/openpilot/commit/{commit})"
+    f"[{commit}](https://github.com/lxxnatic/openpilot/commit/{commit})"
     if commit and commit != "unknown"
     else "unknown"
   )
@@ -103,7 +103,7 @@ def upload_message_lines(payload: dict[str, Any], max_results: int | None = None
   visible_items = result_items if max_results is None else result_items[:max_results]
   visible_uploaded = [item for item in visible_items if item.get("ok")]
   lines = [
-    "# Carrot Dashcam Upload",
+    "# LXXNATIC Dashcam Upload",
     "### Upload",
     f"- Time: {payload.get('uploadedAt') or ''}",
     f"- Path: {public_upload_url(payload.get('remoteBasePath'))}",

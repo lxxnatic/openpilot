@@ -369,7 +369,7 @@ def _discord_upload_content(
   commit = str(meta.get("commit") or "").strip()
   commit_date = meta.get("commitDate") or "unknown"
   commit_text = (
-    f"[{commit}](https://github.com/ajouatom/openpilot/commit/{commit})"
+    f"[{commit}](https://github.com/lxxnatic/openpilot/commit/{commit})"
     if commit and commit != "unknown"
     else "unknown"
   )
@@ -378,7 +378,7 @@ def _discord_upload_content(
   dongle_id = meta.get("dongleId") or "unknown"
   upload_path = f"vision_diag/{car_name} {dongle_id}/".strip()
   lines = [
-    "# Carrot Vision Diagnostic",
+    "# LXXNATIC Vision Diagnostic",
     "### Upload",
     f"- Time: {uploaded_at}",
     f"- Path: {upload_path}",
@@ -434,7 +434,7 @@ async def upload_diagnostic_bundle_to_discord(
     console_upload_text = _limit_upload_text(str(console_text or ""))
     console_upload_bytes = console_upload_text.encode("utf-8", errors="replace")
   payload = {
-    "username": "Carrot Vision",
+    "username": "LXXNATIC Vision",
     "content": _discord_upload_content(
       snapshot,
       meta,

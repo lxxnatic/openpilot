@@ -333,10 +333,9 @@ def clear_discord_env(monkeypatch):
 
 def test_builtin_discord_webhook_only_reports_carrot_server_uploads(monkeypatch):
   clear_discord_env(monkeypatch)
-  builtin = upload.discord_webhook_url(None, base_url=web_upload.CARROT_WEB_UPLOAD_URL)
-  assert builtin.startswith("https://discord.com/api/webhooks/")
-  assert upload.discord_webhook_url(None, base_url=web_upload.CARROT_WEB_UPLOAD_URL.replace("upload.", "UPLOAD.") + "/") == builtin
-  # Any other receiver, WIP-FR's default included, notifies on its own; its links must not go to the Carrot Discord.
+  # Built-in default Discord webhook is disabled in this fork so uploads do not notify upstream servers.
+  assert upload.discord_webhook_url(None, base_url=web_upload.CARROT_WEB_UPLOAD_URL) == ""
+  assert upload.discord_webhook_url(None, base_url=web_upload.CARROT_WEB_UPLOAD_URL.replace("upload.", "UPLOAD.") + "/") == ""
   assert upload.discord_webhook_url(None, base_url=web_upload.DEFAULT_WEB_UPLOAD_URL) == ""
   assert upload.discord_webhook_url(None, base_url="http://192.0.2.10:8771") == ""
   assert upload.discord_webhook_url(None, base_url="not a url") == ""

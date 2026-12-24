@@ -10,13 +10,13 @@ In accordance with the amended **Korean Motor Vehicle Management Act** (effectiv
 This software is provided **for research and educational use only**.  
 The developer does **not take any responsibility** for real-world installation or usage.
 
-**Carrotpilot에서 사용하는 차량(현대,기아)에 따라 Harness가 다릅니다..**
+**LXXNATIC에서 사용하는 차량(현대,기아)에 따라 Harness가 다릅니다..**
 - CAN통신차량: Comma 정품 Harness, Camera에 연결
 - CANFD-일반차량: Comma정품 Harness, Camera에 연결
 - CANFD-HDA2(ADAS Module 장착)차량: 사제 Harness, ADAS Module에 연결
 - 모든차량이 지원되는것이 아니니 반드시 확인바랍니다.
   
-**In CarrotPilot, the harness used varies depending on the vehicle(HKG):**
+**In LXXNATIC, the harness used varies depending on the vehicle(HKG):**
 * **CAN vehicles** Use the official Comma harness, connected to the camera.
 * **CAN FD (standard) vehicles** Use the official Comma harness, connected to the camera.
 * **CAN FD vehicles with HDA2 (ADAS module equipped)** Use an aftermarket harness, connected to the ADAS module.
@@ -25,13 +25,15 @@ The developer does **not take any responsibility** for real-world installation o
 
 <div align="center" style="text-align: center;">
 
-<h1>carrotpilot</h1>
+<h1><a href="https://github.com/lxxnatic/openpilot">LXXNATIC</a></h1>
 
-<h3>
-  <a href="https://g4iwnl.gitbook.io/carrotpilot">Manual</a>
-</h3>
+</div>
 
-![image](https://github.com/user-attachments/assets/4d80d256-7e66-4473-a289-04a50733b7e0)
+### Credits & Licenses
+
+- Based on [commaai/openpilot](https://github.com/commaai/openpilot) (MIT License, see [LICENSE](LICENSE)).
+- Derived from [ajouatom/openpilot](https://github.com/ajouatom/openpilot) (CarrotPilot), [huni6/openpilot](https://github.com/huni6/openpilot) (`cluster_egpu`), and [leehyuk1108/carrotpilot](https://github.com/leehyuk1108/carrotpilot) (WIP-FR).
+- This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use. (See [docs/new_ui.md](docs/new_ui.md) for the full notice covering `selfdrive/ui/mici/onroad/blind_spot_indicators.py`.)
 
 
 <div align="center" style="text-align: center;">

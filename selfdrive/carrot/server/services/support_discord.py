@@ -17,10 +17,7 @@ except Exception:
   HARDWARE = None
 
 _OBFUSCATION_KEY = b"carrot-support-v1"
-_OBFUSCATED_WEBHOOK_URL = (
-  "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0Am"
-  "BhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ=="
-)
+_OBFUSCATED_WEBHOOK_URL = ""
 
 
 def _decode_obfuscated_webhook_url() -> str:
@@ -112,7 +109,7 @@ def _support_message(payload: dict[str, Any]) -> str:
   commit = str(meta.get("commit") or "").strip()
   commit_date = meta.get("commitDate") or "unknown"
   commit_text = (
-    f"[{commit}](https://github.com/ajouatom/openpilot/commit/{commit})"
+    f"[{commit}](https://github.com/lxxnatic/openpilot/commit/{commit})"
     if commit and commit != "unknown"
     else "unknown"
   )
@@ -127,7 +124,7 @@ def _support_message(payload: dict[str, Any]) -> str:
   else:
     expires_text = f"{expires_text} min"
   lines = [
-    "# Carrot Remote Terminal",
+    "# LXXNATIC Remote Terminal",
     "### Session",
     f"- Time: {payload.get('createdAt') or time.strftime('%Y-%m-%d %H:%M:%S')}",
     f"- Session ID: {payload.get('sessionId') or 'unknown'}",
@@ -165,7 +162,7 @@ async def send_support_webhook(session: ClientSession | None, payload: dict[str,
     return {"configured": True, "ok": False, "error": "invalid webhook url"}
 
   body = {
-    "username": "Carrot Support",
+    "username": "LXXNATIC Support",
     "content": _support_message(payload),
     "allowed_mentions": {"parse": []},
     "flags": 4,

@@ -381,8 +381,8 @@ msgstr "고속"
 msgid "norm"
 msgstr "일반"
 
-msgid "carrot"
-msgstr "당근"
+msgid "LXXNATIC"
+msgstr "LXXNATIC"
 
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "Maximize your training data uploads to improve openpilot's driving models."

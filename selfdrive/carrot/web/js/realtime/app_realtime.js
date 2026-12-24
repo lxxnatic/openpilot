@@ -665,7 +665,7 @@ function startCarrotVisionTestStateFetch() {
 }
 
 setCarrotVisionAvailable(false, {
-  disabledMessage: getUIText("vision_unavailable_hint", "Enable Carrot Vision in settings."),
+  disabledMessage: getUIText("vision_unavailable_hint", "Enable LXXNATIC Vision in settings."),
   reason: "init",
   updateRtcStatus: false,
   render: false,
@@ -702,7 +702,7 @@ function updateCarrotVisionAvailabilityUi(available, message = window.CARROT_VIS
   const wasActive = isCarrotVisionActive();
   const button = document.getElementById("btnStartVision");
   const messageEl = document.getElementById("visionDisabledMessage");
-  const defaultUnavailableHint = getUIText("vision_unavailable_hint", "Enable Carrot Vision in settings.");
+  const defaultUnavailableHint = getUIText("vision_unavailable_hint", "Enable LXXNATIC Vision in settings.");
   const disabledMessage = nextAvailable ? "" : (message || defaultUnavailableHint);
   const unavailableHint = disabledMessage || defaultUnavailableHint;
   setCarrotVisionAvailable(nextAvailable, {
@@ -779,7 +779,7 @@ async function syncCarrotVisionAvailability() {
       updateCarrotVisionAvailabilityUi(true);
       return true;
     }
-    updateCarrotVisionAvailabilityUi(false, getUIText("carrot_vision_enabled_check_failed", "Could not check the Carrot Vision setting."));
+    updateCarrotVisionAvailabilityUi(false, getUIText("carrot_vision_enabled_check_failed", "Could not check the LXXNATIC Vision setting."));
     return false;
   }
 }

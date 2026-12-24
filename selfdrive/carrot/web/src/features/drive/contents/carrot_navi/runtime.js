@@ -105,7 +105,7 @@ export function createCarrotNaviRuntime(options = {}) {
     className: "carrot-navi-pane__intro",
     feature: {
       id: layoutSpec.CONTENT.NAVIGATION,
-      label: () => uiText("web_drive_layout_content_navigation", "Carrot Navi"),
+      label: () => uiText("web_drive_layout_content_navigation", "LXXNATIC Navi"),
     },
   });
   const introStatus = introApi?.STATUS;
@@ -113,7 +113,7 @@ export function createCarrotNaviRuntime(options = {}) {
   const ownershipSurface = stateSurfaceApi?.create?.({
     host: pane,
     className: "carrot-navi-pane__ownershipNotice",
-    featureLabel: () => uiText("web_drive_layout_content_navigation", "Carrot Navi"),
+    featureLabel: () => uiText("web_drive_layout_content_navigation", "LXXNATIC Navi"),
   });
   if (!intro || !introStatus || !ownershipSurface) return EMPTY_RUNTIME;
 

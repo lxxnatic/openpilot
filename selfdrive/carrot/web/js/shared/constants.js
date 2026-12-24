@@ -47,4 +47,4 @@ const SWIPE_EDGE_RESISTANCE = 0.18;
 const SWIPE_PAGES = ["carrot", "setting", "tools", "logs", "terminal"];
 const SETTING_BACK_EDGE_WIDTH = 32;
 
-const QUICK_LINK_FIXED_URL = "https://man.carrotpilot.app/";
+const QUICK_LINK_FIXED_URL = "https://github.com/lxxnatic/openpilot";

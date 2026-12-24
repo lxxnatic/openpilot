@@ -3,8 +3,8 @@
 BUILD_DIR=/data/openpilot
 cd $BUILD_DIR
 git init
-#git remote add origin https://github.com/ajouatom/openpilot
-git remote set-url --push origin https://github.com/ajouatom/openpilot.git
+#git remote add origin https://github.com/lxxnatic/openpilot
+git remote set-url --push origin https://github.com/lxxnatic/openpilot.git
 
 # Cleanup
 find . -name '*.a' -delete
@@ -20,7 +20,7 @@ touch prebuilt
 # Add built files to git
 git add -f .
 
-VERSION="carrot_v$(date +%y%m%d)"
+VERSION="lxxnatic_v$(date +%y%m%d)"
 git commit -m $VERSION
 git branch -m $VERSION
 git push -f origin $VERSION
