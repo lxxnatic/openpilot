@@ -38,7 +38,6 @@ else:
   IP_TOP_MARGIN = 12
   STATUS_FONT_SIZE = 28
   STATUS_LINE_MARGIN = 4
-BOOT_ANIM_HEIGHT = round(TEXTURE_SIZE * 1.3)
 RECOVERY_PORT = 6999
 DARKGRAY = (55, 55, 55, 255)
 
@@ -128,7 +127,7 @@ class Spinner(Widget):
   def __init__(self):
     super().__init__()
     self._anim_frames, self._anim_width, self._anim_height = _load_boot_animation(
-      "boot_anim.gif", gui_app.width - MARGIN_H, BOOT_ANIM_HEIGHT
+      "boot_anim.gif", gui_app.width, gui_app.height
     )
     self._anim_index = 0
     self._anim_elapsed = 0.0
@@ -164,7 +163,7 @@ class Spinner(Widget):
     anim_h = self._anim_height or TEXTURE_SIZE
     layout_h = TEXTURE_SIZE if self._anim_frames else anim_h
     if self._wrapped_lines:
-      # Anchor layout to TEXTURE_SIZE so enlarged boot animation keeps text and progress bar onscreen
+      # Anchor layout to TEXTURE_SIZE so full-height boot animation keeps text and progress bar onscreen
       spacing = WRAPPED_SPACING
       total_height = layout_h + spacing + len(self._wrapped_lines) * LINE_HEIGHT
       center_y = (rect.height - total_height) / 2.0 + layout_h / 2.0
@@ -175,6 +174,7 @@ class Spinner(Widget):
     y_pos = center_y + layout_h / 2.0 + spacing
 
     center = rl.Vector2(rect.width / 2.0, center_y)
+    anim_center_y = rect.height / 2.0 if self._anim_frames else center_y
 
     if self._anim_frames:
       delta_time = min(max(rl.get_frame_time(), 0.0), 0.25)
@@ -191,7 +191,7 @@ class Spinner(Widget):
       rl.draw_texture_pro(
         tex,
         rl.Rectangle(0, 0, tex.width, tex.height),
-        rl.Rectangle(center.x - anim_w / 2.0, center.y - anim_h / 2.0, anim_w, anim_h),
+        rl.Rectangle(center.x - anim_w / 2.0, anim_center_y - anim_h / 2.0, anim_w, anim_h),
         rl.Vector2(0, 0),
         0.0,
         rl.WHITE,
