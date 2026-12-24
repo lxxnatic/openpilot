@@ -38,6 +38,7 @@ else:
   IP_TOP_MARGIN = 12
   STATUS_FONT_SIZE = 28
   STATUS_LINE_MARGIN = 4
+BOOT_ANIM_HEIGHT = round(TEXTURE_SIZE * 1.3)
 RECOVERY_PORT = 6999
 DARKGRAY = (55, 55, 55, 255)
 
@@ -127,7 +128,7 @@ class Spinner(Widget):
   def __init__(self):
     super().__init__()
     self._anim_frames, self._anim_width, self._anim_height = _load_boot_animation(
-      "boot_anim.gif", gui_app.width - MARGIN_H, TEXTURE_SIZE
+      "boot_anim.gif", gui_app.width - MARGIN_H, BOOT_ANIM_HEIGHT
     )
     self._anim_index = 0
     self._anim_elapsed = 0.0
@@ -159,28 +160,19 @@ class Spinner(Widget):
         self._wrapped_lines = wrap_text(text, FONT_SIZE, gui_app.width - MARGIN_H)
 
   def _render(self, rect: rl.Rectangle):
-    # Recovery IP label at top-center.
-    ip_label = label_with_port(RECOVERY_PORT)
-    ip_font = gui_app.font(FontWeight.PRETENDARD)
-    ip_scaled_size = IP_FONT_SIZE * FONT_SCALE
-    ip_size = rl.measure_text_ex(ip_font, ip_label, ip_scaled_size, 0.0)
-    ip_x = rect.x + rect.width / 2.0 - ip_size.x / 2.0
-    draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
-    draw_text_ex(ip_font, ip_label, rl.Vector2(round(ip_x), rect.y + IP_TOP_MARGIN),
-                 ip_scaled_size, 0.0, rl.Color(230, 230, 230, 235))
-
     anim_w = self._anim_width or TEXTURE_SIZE
     anim_h = self._anim_height or TEXTURE_SIZE
+    layout_h = TEXTURE_SIZE if self._anim_frames else anim_h
     if self._wrapped_lines:
-      # Calculate total height required for boot animation and text
+      # Anchor layout to TEXTURE_SIZE so enlarged boot animation keeps text and progress bar onscreen
       spacing = WRAPPED_SPACING
-      total_height = anim_h + spacing + len(self._wrapped_lines) * LINE_HEIGHT
-      center_y = (rect.height - total_height) / 2.0 + anim_h / 2.0
+      total_height = layout_h + spacing + len(self._wrapped_lines) * LINE_HEIGHT
+      center_y = (rect.height - total_height) / 2.0 + layout_h / 2.0
     else:
       # Center boot animation vertically
       spacing = CENTERED_SPACING
       center_y = rect.height / 2.0
-    y_pos = center_y + anim_h / 2.0 + spacing
+    y_pos = center_y + layout_h / 2.0 + spacing
 
     center = rl.Vector2(rect.width / 2.0, center_y)
 
@@ -194,6 +186,7 @@ class Spinner(Widget):
     else:
       tex = self._comma_texture
 
+    # Draw boot animation first so its outer glow stays behind the recovery IP and progress bar
     if tex is not None:
       rl.draw_texture_pro(
         tex,
@@ -203,6 +196,16 @@ class Spinner(Widget):
         0.0,
         rl.WHITE,
       )
+
+    # Recovery IP label at top-center.
+    ip_label = label_with_port(RECOVERY_PORT)
+    ip_font = gui_app.font(FontWeight.PRETENDARD)
+    ip_scaled_size = IP_FONT_SIZE * FONT_SCALE
+    ip_size = rl.measure_text_ex(ip_font, ip_label, ip_scaled_size, 0.0)
+    ip_x = rect.x + rect.width / 2.0 - ip_size.x / 2.0
+    draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
+    draw_text_ex(ip_font, ip_label, rl.Vector2(round(ip_x), rect.y + IP_TOP_MARGIN),
+                 ip_scaled_size, 0.0, rl.Color(230, 230, 230, 235))
 
     # Display the progress bar or text based on user input
     if self._progress is not None:
