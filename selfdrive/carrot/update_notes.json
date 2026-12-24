@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). A commit that changes only this file is not listed.",
+  "notes": [
+    {
+      "commits": [
+        "bb6cee5e"
+      ],
+      "ko": "외부 HUD 표시 모드 3의 주차 화면에서 시간 위 글씨 'P · 주차한 지'를 '정차한지'로 바꾸고, 노래 제목 위의 '지금 재생 중' 글씨를 없앴습니다. 제목과 가수는 그만큼 위로 올라가고, 가수와 재생바 사이가 한 줄 띄워집니다.",
+      "en": "On the park screen of external HUD display mode 3, the words over the time now read '정차한지' (stopped for), and the 'now playing' line over the song title is gone. The title and artist move up by that line, leaving an empty line above the progress bar."
+    },
+    {
+      "commits": [
+        "e25726fb",
+        "a2ccf2cf",
+        "3196f6e2",
+        "631bd924",
+        "0f3d8ff7"
+      ],
+      "ko": "당근웹 도구 › 주행 모델에서 콤마 내장 주행 모델을 이제 시동을 켠 채로도 바꿀 수 있습니다. 시동을 끄면 콤마도 꺼지는 차에서도 됩니다. P로 세워 두고 '적용'을 누르면 내려받고 컴파일(10~20분)한 뒤 바로 바뀝니다. 끝날 때까지 P에 그대로 두세요. 출발하면 멈추고 쓰던 모델로 달리며, 다시 P에서 '적용'을 누르면 됩니다(받은 파일은 남습니다). 컴파일하는 동안과 모델이 다시 켜지는 30초 안팎에는 오픈파일럿을 켤 수 없고 상시 조향도 꺼집니다. eGPU 모델로 달리는 중이면 내장 모델은 eGPU가 끊겼을 때 넘어갈 대기 모델입니다. 이 업데이트 뒤 첫 부팅은 기본 모델을 다시 컴파일해 평소보다 오래 걸리고, 전에 고른 모델은 '적용'을 한 번 더 눌러야 합니다.",
+      "en": "Carrot Web > Tools > Driving model can now change the comma's built-in driving model with the ignition on, also in cars where the comma powers off with the ignition. In P, press Apply: the model is downloaded, compiled (10-20 minutes) and switched to right away. Stay in P until it is done. Driving off stops it and the model used until now drives on; press Apply again in P to continue (the download is kept). While it compiles, and for about 30 seconds as the model starts again, openpilot can't be engaged and Always Lateral is off. With an eGPU model driving, the built-in model is the standby for when the eGPU drops out. The first boot after this update recompiles the stock model and takes longer than usual, and a model chosen before needs Apply once more."
+    },
+    {
+      "commits": [
+        "72d79665",
+        "912ec7bc",
+        "10e10246",
+        "f9833b17"
+      ],
+      "ko": "외부 HUD 표시 모드 3에 주차 화면이 생겼습니다. P에 두고 3초가 지나면 재생 중인 노래(앨범 표지·제목·가수·진행 시간)와 주차한 시간이 크게 나옵니다. 노래가 없거나 멈추면 왼쪽에 날짜와 큰 시계가 나오고, 노래가 나오는 동안에는 시계가 가운데 위에 있습니다. 시동을 건 뒤 3분 동안은 나오지 않습니다.",
+      "en": "External HUD display mode 3 has a park screen. After 3 seconds in P it shows the song that is playing (cover, title, artist, progress) and how long the car has been parked. Without a song, or with it paused, it shows the date and a large clock on the left; while a song plays the clock is at the top centre. It does not appear in the first 3 minutes after the car starts."
+    },
+    {
+      "commits": [
+        "e0b56a42",
+        "f49f94bd",
+        "90e72cec"
+      ],
+      "ko": "당근웹 도구 › 주행 모델에서 콤마 내장 주행 모델을 CD210(기본)·Cheddar·Scarab(오픈파일럿 1.0) 중에 고를 수 있습니다. Cheddar·Scarab은 실험 모델입니다. 고르면 주차하고 시동을 끈 동안 내려받고 콤마에서 컴파일(10~20분)한 뒤 다음 시동부터 씁니다. eGPU로 달릴 때는 eGPU가 끊기거나 오류가 날 때 넘어갈 모델이 됩니다. 불러오지 못하거나 주행 중 오류가 나면 자동으로 기본 모델로 돌아가고, 카드에 이유가 나옵니다. 이 업데이트 뒤 첫 부팅은 기본 모델을 다시 컴파일해 평소보다 오래 걸립니다.",
+      "en": "Carrot Web > Tools > Driving model picks the comma's built-in driving model: CD210 (stock), Cheddar or Scarab (openpilot 1.0); the last two are experimental. A chosen model is downloaded and compiled on the comma while parked with the ignition off (10-20 minutes) and used from the next drive. With an eGPU model driving, it is the model the eGPU falls back to. If it fails to load or errors while driving, the stock model takes over and the card says why. The first boot after this update recompiles the stock model and takes longer than usual."
+    },
+    {
+      "commits": [
+        "136b529f",
+        "5236d6f3",
+        "7432dc2e",
+        "a162e926",
+        "6dc2e11a"
+      ],
+      "ko": "밤 고속도로에서 깜빡이를 켜도 차선을 안 바꾸던 문제를 고쳤습니다. 카메라가 흰 점선을 노란선으로 잘못 읽으면 중앙선으로 보고 막았습니다. 이제 운전자가 직접 깜빡이를 켜면 선 색·실선·점선과 관계없이(노란선도) 차선을 바꿉니다. 도로 경계·장벽, 사각지대 차량, 옆 차로 공간은 예전처럼 확인합니다. 내비 자동 차선 변경은 예전처럼 점선에서 시작하고 노란선에서는 멈춥니다. 켠 직후 5초 동안 '깜빡이 차선 변경 끔' 같은 설정이 늦게 적용되던 것도 고쳤습니다.",
+      "en": "Fixed the blinker not changing lanes on a highway at night: the camera read a white dashed line as yellow, and a yellow (centre) line blocked. The driver's own blinker now changes lanes whatever the line's colour or type, yellow included. A road edge or barrier, a car in the blind spot and the room beyond are still checked, and navigation lane changes still start at a dashed line and stop at a yellow one. Lane change settings now apply from the start instead of 5 s in."
+    },
+    {
+      "commits": [
+        "3aacdb9b",
+        "04fe09bc",
+        "9686cf33"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 고속도로 과속 카메라의 남은 거리가 안 나오던 문제를 고쳤습니다. 순정 내비는 고속도로에서 약 1 km 앞부터 경고하는데, 카메라를 찾는 범위가 640 m뿐이라 놓쳤습니다. 이제 고속도로는 약 1.5 km, 시내는 600 m 안에서 찾습니다. 카메라를 지난 뒤 경고가 이어지면 다음 카메라 거리를 보여 줍니다.",
+      "en": "The external HUD new cluster (display mode 3) now shows the distance to a highway speed camera: the stock navigation warns about 1 km ahead on a highway, past the 640 m the camera was looked for in. It now looks within about 1.5 km on a highway and 600 m in town, and shows the next camera when the warning carries on past one."
+    },
+    {
+      "commits": [
+        "fa387f93"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래에 나오는 초록 빛의 높이를 200픽셀에서 180픽셀로 줄였습니다. 색은 그대로입니다.",
+      "en": "The external HUD new cluster's (display mode 3) engaged green wash along the bottom is now 180 px high instead of 200; the colours are unchanged."
+    },
+    {
+      "commits": [
+        "db3f1bb9"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 콤마가 자동으로 차선을 바꾸는 동안의 효과 색을 당근웹에서 고를 수 있습니다. 설정 › 화면 › 외부 HUD › 기본의 '외부 HUD 차선변경 색'에서 노란색(기본), 파란색, 주황색 중에 고릅니다. '외부 HUD 차선변경 효과 시점'이 2일 때 적용되고, 깜빡이만 켰을 때는 예전처럼 흰색입니다. 예전 초록색 대신 이 색이 나옵니다.",
+      "en": "Carrot Web can now pick the colour of the external HUD new cluster's (display mode 3) effect while openpilot changes lanes: 'External HUD Lane Change Colour' under Settings › Display › External HUD › Basic, yellow (the default), blue or orange. It applies with 'External HUD Lane Change Effect Timing' at 2, in place of the old green; a turn signal alone stays white."
+    },
+    {
+      "commits": [
+        "1083f953",
+        "897021b6",
+        "c54be1bd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 순정 내비 단속 카메라까지 남은 거리를 실제 거리로 보여 줍니다. 예전 숫자는 carrot이 감속용으로 쓰는 추정값(제한속도×6 m)이라 실제와 맞지 않았습니다. 이제는 순정 내비가 차로 보내는 앞길 정보(현대·기아 CAN-FD)에서 카메라 위치를 읽어 계산합니다. 그 정보가 아직 오지 않았거나 카메라를 지난 뒤(구간단속 구간 안)에는 제한속도 표지만 나오고 숫자는 나오지 않습니다. 가속 페달을 밟아도 표지는 남습니다. 화면 표시만 바뀌고 감속 방식은 그대로입니다.",
+      "en": "The external HUD's new cluster (display mode 3) now shows the real distance to a stock-navigation speed camera. The old number was carrot's estimate for slowing down (the limit times 6 m) and did not match. It now comes from the road-ahead data the stock navigation sends the car (Hyundai/Kia CAN-FD); until that names the camera, or once past it inside a section, the sign shows the limit without a number, and it stays while the accelerator is pressed. Display only: the deceleration is unchanged."
+    },
+    {
+      "commits": [
+        "e6c492fd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 앨범 표지의 윗줄을 왼쪽 속도 숫자의 윗줄에 맞췄습니다(7픽셀 올림). 인게이지 때 아래 초록 빛은 240픽셀에서 200픽셀로 조금 낮췄습니다. 색은 그대로입니다.",
+      "en": "On the external HUD's new cluster (display mode 3) the album cover's top now lines up with the speed digits' top (7 px higher). The engaged green wash along the bottom comes down from 240 to 200 px, same colours."
+    },
+    {
+      "commits": [
+        "4661d876"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과가 언제 나올지 고를 수 있습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과 시점': 0 깜빡이 점멸시(깜빡이를 켜 두는 동안, 흰색), 1 차선변경시(콤마가 자동으로 차선을 넘어가는 동안만, 흰색, 기본), 2 둘 다(깜빡이만 켜면 흰색, 콤마가 넘어가기 시작하면 초록색). 바꾸면 1초 안에 적용됩니다. 업데이트 뒤 처음 켤 때 설정을 다시 빌드하므로 그 전에는 1로 동작합니다.",
+      "en": "You can now pick when the external HUD's new cluster (display mode 3) shows its lane change effect: Carrot Web Settings > Display > External HUD > 'External HUD Lane Change Effect Timing': 0 turn signal (while it is on, white), 1 lane change (only while openpilot is changing lanes, white, the default), 2 both (white for a turn signal alone, green once openpilot starts changing lanes). A change applies within a second. Until the params are rebuilt after the update it behaves as 1."
+    },
+    {
+      "commits": [
+        "8b355a83"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래쪽 초록 빛이 잘 안 보여서, 색은 그대로 두고 빛이 퍼지는 높이를 132에서 240픽셀로 넓혔습니다. 이제 차간 막대와 음악 글자 뒤까지 은은하게 올라옵니다.",
+      "en": "The external HUD's new cluster (display mode 3): the green glow along the bottom while engaged was hard to notice, so it now reaches 240 px up instead of 132, in the same colours, rising softly behind the follow-distance pills and the music text."
+    },
+    {
+      "commits": [
+        "2cf013bd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)을 고쳤습니다. 1) 앨범 표지를 조금 작게 줄이고 음악 묶음을 살짝 아래로 내렸습니다. 2) 과속카메라 표지 아래의 '과속단속' 같은 글자를 없애고, 디자인처럼 제한속도 표지 바로 아래에 남은 거리(m)만 나옵니다. 차량 순정 내비게이션 카메라도 이제 남은 거리가 나오는데, 차가 거리를 보내지 않아 당근이 감속에 쓰는 추정값(제한속도×6 m에서 줄어들다 다시 시작)이라 실제 거리와 다를 수 있습니다.",
+      "en": "The external HUD's new cluster (display mode 3): 1) the album cover is a little smaller and the music sits a little lower; 2) a speed camera's sign no longer has a caption such as '과속단속' under it, only the remaining distance (m) right under the limit sign, as in the design. Cameras from the car's own navigation now show a distance too; the car sends none, so it is carrot's estimate used for slowing down (counting down from the limit times 6 m and starting over) and can differ from the real distance."
+    },
+    {
+      "commits": [
+        "5b85e25c"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과 기본값을 별똥별로 바꿨습니다. 흰 빛 커튼을 원하면 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과'를 0으로 바꾸면 됩니다. 이미 0으로 저장해 둔 경우는 그대로 커튼이 나옵니다.",
+      "en": "The external HUD's new cluster (display mode 3) now uses the shooting star as its default lane change effect. For the white curtain, set Carrot Web Settings > Display > External HUD > 'External HUD Lane Change Effect' to 0. A saved 0 stays as it is."
+    },
+    {
+      "commits": [
+        "3ffc9e70"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)을 고쳤습니다. 1) 핸들에 가리던 속도·단속 카메라·음악을 디자인 v14대로 위로 올리고 아래 초록 빛을 키웠습니다. 2) 차량 순정 내비게이션의 과속카메라도 제한속도 표지로 나옵니다(남은 거리 대신 '과속단속'). 3) 차선변경 효과(흰 빛 커튼·별똥별)는 이제 깜빡이만 켰을 때는 안 나오고, 콤마가 자동으로 차선을 바꾸는 동안에만 나옵니다. 사각지대에 차가 있을 때 빨간 경고는 깜빡이만 켜도 전처럼 나옵니다.",
+      "en": "The external HUD's new cluster (display mode 3): 1) the speed, the camera sign and the music move up out of the steering wheel's shadow as in design v14, with a taller green glow; 2) speed cameras from the car's own navigation now show as a limit sign too ('과속단속' in place of the distance); 3) the lane change effect (curtain or shooting star) no longer shows for a turn signal alone, only while openpilot is changing lanes. The red blind-spot warning still shows with a turn signal alone."
+    },
+    {
+      "commits": [
+        "3a6b2972"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과를 고를 수 있습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과'에서 0은 지금처럼 흰 빛 커튼, 1은 별똥별입니다. 별똥별은 깜빡이를 켠 쪽 맨 위로 빛나는 별이 꼬리와 불꽃 가루를 끌며 날아갑니다. 사각지대에 차가 있으면 전처럼 빨간 경고만 나옵니다.",
+      "en": "You can pick the lane change effect of the external HUD's new cluster (display mode 3): Carrot Web Settings > Display > External HUD > 'External HUD Lane Change Effect', 0 the white glow curtain as before, 1 a shooting star that flies along the top on the signalled side with a tail and sparks. A car in the blind spot still shows only the red warning."
+    },
+    {
+      "commits": [
+        "3709aaa1"
+      ],
+      "ko": "외부 HUD(TURZX 9.2) 화면이 주행 중 뚝뚝 끊기거나 깨지던 문제를 고쳤습니다. 화면 한 장을 여러 조각으로 나눠 보내던 것을 한 덩어리로 보내도록 바꿔, 패널이 밀리지 않고 매 장을 바로 그립니다. 설정은 바꿀 필요 없습니다.",
+      "en": "Fixed the external HUD (TURZX 9.2) stuttering and breaking up while driving. Each frame now goes to the panel as one piece instead of several, so the panel keeps up and draws every frame. No setting to change."
+    },
+    {
+      "commits": [
+        "16f1bd8f"
+      ],
+      "ko": "외부 HUD 표시 모드 3이 새 계기판 화면이 됐습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 표시 모드'를 3으로 고르면 됩니다. 왼쪽에 큰 속도·설정 속도·속도 막대·차간 4칸, 앞에 단속 카메라가 있으면 제한속도 표지와 남은 거리, 위 가운데 시계, 오른쪽에 폰 음악(앨범 표지·제목·가수)이 나옵니다. 인게이지하면 아래가 초록, 사각지대에 차가 있으면 그쪽이 주황, 깜빡이를 켜면 그쪽 위에 흰 빛이 흐릅니다. 이 화면은 가운데에 콤마 경고 문구를 띄우지 않습니다(경고 문구는 모드 2에서 나옵니다). 글꼴은 Asta Sans입니다. 표지는 당근이 감속하는 단속 카메라만 나옵니다.",
+      "en": "External HUD display mode 3 is now a new cluster screen: pick 3 in Carrot Web Settings > Display > External HUD > External HUD Display Mode. Big speed, set speed, a speed bar and four gap pills on the left; the speed camera ahead with its limit and distance; a clock at the top; the phone's music (cover, title, artist) on the right. Engaged lights the bottom green, a car in the blind spot lights that side orange, and a turn signal runs a white light along the top on its side. This screen shows no comma alert in the middle (mode 2 does). The font is Asta Sans. Only the speed cameras Carrot slows for get a sign."
+    },
+    {
+      "commits": [
+        "2b300e2d",
+        "abd5eecf"
+      ],
+      "ko": "eGPU 빅모델에 Springbock, Impala, Warthog 세 개를 추가했습니다. 당근웹에서 모델을 고르면 받아서 설치합니다. 세 모델은 새 tinygrad 런타임을 함께 받으며, 모델마다 맞는 런타임 파일만 쓰도록 확인을 더했습니다. 실제 eGPU 주행은 아직 확인하지 못했습니다.",
+      "en": "Added three eGPU big models: Springbock, Impala and Warthog. Pick one in Carrot Web and it downloads and installs. They bring a new tinygrad runtime, and each model now only runs on the runtime files meant for it. Not yet checked driving on a real eGPU."
+    },
+    {
+      "commits": [
+        "3ae761a7"
+      ],
+      "ko": "eGPU 빅모델이 이전 상태 값을 아직 읽는 중에 다음 값으로 덮어쓰던 문제를 고쳤습니다(오픈파일럿 원본에서도 같은 문제로 차선 변경이 취소되는 일이 있었습니다). 이제 두 칸을 번갈아 씁니다.",
+      "en": "eGPU big models no longer overwrite their previous state while still reading it (upstream openpilot saw lane changes abort from the same bug). The state now alternates between two buffers."
+    },
+    {
+      "commits": [
+        "a006e9dc",
+        "97c6fc1a",
+        "7601e196",
+        "db534c00",
+        "7a69a8bb",
+        "ad6a7678"
+      ],
+      "ko": "당근웹 도구 탭 제목 오른쪽 위에 전원 버튼이 생겼습니다. 누르면 '재부팅'과 '전원 끄기' 중에서 고를 수 있습니다. 안전을 위해 오픈파일럿이 인게이지 중이면 거절하고, 주행 상태를 바로 확인하지 못할 때(예: 운전자 카메라 미리보기를 켜 둔 직후)도 거절합니다. 그때는 잠시 뒤 다시 눌러 주세요. 캘리브레이션 다시 하기도 같은 확인을 거칩니다.",
+      "en": "Carrot Web's Tools tab has a power button at the top right of its title. It offers Reboot and Power off. For safety it refuses while openpilot is engaged, and also when the drive state cannot be confirmed right away (for example just after opening the driver camera preview); try again shortly. Recalibrate goes through the same check."
+    },
+    {
+      "commits": [
+        "0f01f840",
+        "c49c137d",
+        "3708b6c3"
+      ],
+      "ko": "캐럿링크 앱에서 당근비전 영상·HUD가 다시 나옵니다(AGNOS 19.8에서 앱의 영상 서버가 켜지자마자 꺼지던 문제). 업데이트 뒤 앱이 영상 서버를 다시 띄우면 적용됩니다. 당근웹 주행 탭이 1.5초마다 '당근비전 꺼짐/켜짐'을 오가며 새로고침하던 것도 고쳤고, 이건 재부팅 뒤 적용됩니다.",
+      "en": "Carrot Vision video and HUD show in the CarrotLink app again (on AGNOS 19.8 the app's video server quit right after starting). It applies once the app restarts that server after the update. Also fixed the Carrot Web drive tab flipping between Carrot Vision off and on every 1.5 s; that part applies after a reboot."
+    }
+  ]
+}
