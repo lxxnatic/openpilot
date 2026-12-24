@@ -27,7 +27,6 @@ ICON_H = 20
 ICON_SPACING = 12
 BADGE_FONT_SIZE = 13
 BADGE_HEIGHT = 24
-BADGE_GAP = 6
 
 HERO_CENTER_Y = 112
 HERO_LOGO_SIZE = (384, 134)
@@ -81,6 +80,17 @@ def kst_now() -> datetime.datetime:
 def format_clock_12h(dt: datetime.datetime) -> str:
   hour_12 = dt.hour % 12 or 12
   return f"{hour_12}:{dt.minute:02d}"
+
+
+def select_external_badge() -> tuple[str, str] | None:
+  egpu = ui_state.egpu_badge
+  jetlink = ui_state.jetlink_badge
+  if egpu and jetlink:
+    # eGPU and Jetson are normally mutually exclusive; if both ever report, prefer active/error.
+    if jetlink[1] in ("active", "error") and egpu[1] not in ("active", "error"):
+      return jetlink
+    return egpu
+  return egpu or jetlink
 
 
 class NetworkIcon(Widget):
@@ -340,25 +350,29 @@ class MiciHomeLayout(Widget):
 
     icons_left = cursor_x + ICON_SPACING
 
-    # Center-right: eGPU and Jetson (jetlink) status badges
+    # Center: Single external accelerator badge (eGPU or Jetson)
+    ext_badge = select_external_badge()
     badge_min_x = left_end + 10
     badge_max_x = icons_left - 12
+    avail_w = badge_max_x - badge_min_x
     badge_y = bar_cy - BADGE_HEIGHT / 2.0
 
-    egpu_rect = None
-    if ui_state.egpu_badge and badge_max_x > badge_min_x:
-      egpu_rect = draw_jetlink_badge(
-        ui_state.egpu_badge,
-        rl.Rectangle(badge_min_x, badge_y, badge_max_x - badge_min_x, BADGE_HEIGHT),
-        BADGE_FONT_SIZE,
-      )
-    jetlink_right = (egpu_rect.x - BADGE_GAP) if egpu_rect is not None else badge_max_x
-    if ui_state.jetlink_badge and jetlink_right > badge_min_x:
-      draw_jetlink_badge(
-        ui_state.jetlink_badge,
-        rl.Rectangle(badge_min_x, badge_y, jetlink_right - badge_min_x, BADGE_HEIGHT),
-        BADGE_FONT_SIZE,
-      )
+    if ext_badge and avail_w > 0:
+      text = ext_badge[0]
+      if text:
+        is_ascii = text.isascii()
+        weight = FontWeight.SEMI_BOLD if is_ascii else FontWeight.DISPLAY
+        font_size = BADGE_FONT_SIZE if is_ascii else min(BADGE_FONT_SIZE, 30)
+        pad_x = 10 if font_size <= 22 else 18
+        natural_w = math.ceil(measure_text_cached(gui_app.font(weight), text, font_size).x) + 2 * pad_x + 1
+        pill_w = min(avail_w, natural_w)
+        screen_cx = rect.x + rect.width / 2.0
+        pill_x = max(badge_min_x, min(screen_cx - pill_w / 2.0, badge_max_x - pill_w))
+        draw_jetlink_badge(
+          ext_badge,
+          rl.Rectangle(pill_x, badge_y, pill_w, BADGE_HEIGHT),
+          BADGE_FONT_SIZE,
+        )
 
   def _render_footer(self, rect: rl.Rectangle) -> None:
     divider_y = rect.y + DIVIDER_Y
