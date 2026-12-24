@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+from io import BytesIO
+from pathlib import Path
 import pyray as rl
 import select
 import sys
 
-from openpilot.common.basedir import BASEDIR
 from openpilot.common.network_info import start_ip_monitor, label_with_port
-from openpilot.system.ui.lib.application import FONT_SCALE, FontWeight, gui_app
+from openpilot.system.ui.lib.application import ASSETS_DIR, FONT_SCALE, FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.text import wrap_text
 from openpilot.system.ui.widgets import Widget
@@ -37,7 +38,6 @@ else:
   IP_TOP_MARGIN = 12
   STATUS_FONT_SIZE = 28
   STATUS_LINE_MARGIN = 4
-DEGREES_PER_SECOND = 360.0  # one full rotation per second
 RECOVERY_PORT = 6999
 DARKGRAY = (55, 55, 55, 255)
 
@@ -65,17 +65,89 @@ def fit_single_line(text: str, font: rl.Font, font_size: float, max_width: float
   return text[:lo].rstrip() + suffix
 
 
+def _load_boot_animation(asset_path: str, max_width: int, target_height: int) -> tuple[list[tuple[rl.Texture, float]], int, int]:
+  path = Path(ASSETS_DIR) / asset_path
+  if not path.is_file():
+    return [], 0, 0
+
+  frames: list[tuple[rl.Texture, float]] = []
+  try:
+    from PIL import Image
+
+    with Image.open(path) as im:
+      src_w, src_h = im.size
+      if src_w <= 0 or src_h <= 0:
+        return [], 0, 0
+
+      draw_h = max(1, target_height)
+      draw_w = max(1, round(draw_h * src_w / src_h))
+      if draw_w > max_width:
+        draw_w = max(1, max_width)
+        draw_h = max(1, round(draw_w * src_h / src_w))
+
+      scale = float(getattr(gui_app, "_scale", 1.0))
+      upload_w = min(max(1, round(draw_w * scale)), src_w)
+      upload_h = min(max(1, round(draw_h * scale)), src_h)
+
+      n_frames = max(1, int(getattr(im, "n_frames", 1)))
+      for idx in range(n_frames):
+        im.seek(idx)
+        duration_s = max(float(im.info.get("duration", 100)) / 1000.0, 0.02)
+        rgba = im.convert("RGBA")
+        if rgba.size != (upload_w, upload_h):
+          rgba = rgba.resize((upload_w, upload_h), Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        rgba.save(buf, format="PNG", compress_level=1)
+        png_bytes = buf.getvalue()
+        rl_img = rl.load_image_from_memory(".png", png_bytes, len(png_bytes))
+        if rl_img.width <= 0 or rl_img.height <= 0:
+          if getattr(rl_img, "data", None):
+            rl.unload_image(rl_img)
+          continue
+        try:
+          tex = gui_app._load_texture_from_image(rl_img)
+        except Exception:
+          if getattr(rl_img, "data", None):
+            rl.unload_image(rl_img)
+          raise
+        frames.append((tex, duration_s))
+
+    if not frames:
+      return [], 0, 0
+    return frames, draw_w, draw_h
+  except Exception as exc:
+    print(f"[spinner] failed to load {asset_path}: {exc}", file=sys.stderr)
+    if rl.is_window_ready():
+      for tex, _ in frames:
+        rl.unload_texture(tex)
+    return [], 0, 0
+
+
 class Spinner(Widget):
   def __init__(self):
     super().__init__()
-    self._comma_texture = gui_app.texture("img_spinner_comma.png", TEXTURE_SIZE, TEXTURE_SIZE)
-    self._spinner_texture = gui_app.texture("img_spinner_track.png", TEXTURE_SIZE, TEXTURE_SIZE, alpha_premultiply=True)
-    self._rotation = 0.0
+    self._anim_frames, self._anim_width, self._anim_height = _load_boot_animation(
+      "boot_anim.gif", gui_app.width - MARGIN_H, TEXTURE_SIZE
+    )
+    self._anim_index = 0
+    self._anim_elapsed = 0.0
+    if not self._anim_frames:
+      self._comma_texture: rl.Texture | None = gui_app.texture("img_spinner_comma.png", TEXTURE_SIZE, TEXTURE_SIZE)
+      self._anim_width = self._comma_texture.width
+      self._anim_height = self._comma_texture.height
+    else:
+      self._comma_texture = None
     self._progress: int | None = None
     self._status_line = ""
     self._wrapped_lines: list[str] = []
     start_ip_monitor()
-    
+
+  def close(self) -> None:
+    if self._anim_frames and rl.is_window_ready():
+      for tex, _ in self._anim_frames:
+        rl.unload_texture(tex)
+    self._anim_frames = []
+
   def set_text(self, text: str) -> None:
     text = text.strip()
     if text.isdigit():
@@ -96,29 +168,41 @@ class Spinner(Widget):
     draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
     draw_text_ex(ip_font, ip_label, rl.Vector2(round(ip_x), rect.y + IP_TOP_MARGIN),
                  ip_scaled_size, 0.0, rl.Color(230, 230, 230, 235))
+
+    anim_w = self._anim_width or TEXTURE_SIZE
+    anim_h = self._anim_height or TEXTURE_SIZE
     if self._wrapped_lines:
-      # Calculate total height required for spinner and text
+      # Calculate total height required for boot animation and text
       spacing = WRAPPED_SPACING
-      total_height = TEXTURE_SIZE + spacing + len(self._wrapped_lines) * LINE_HEIGHT
-      center_y = (rect.height - total_height) / 2.0 + TEXTURE_SIZE / 2.0
+      total_height = anim_h + spacing + len(self._wrapped_lines) * LINE_HEIGHT
+      center_y = (rect.height - total_height) / 2.0 + anim_h / 2.0
     else:
-      # Center spinner vertically
+      # Center boot animation vertically
       spacing = CENTERED_SPACING
       center_y = rect.height / 2.0
-    y_pos = center_y + TEXTURE_SIZE / 2.0 + spacing
+    y_pos = center_y + anim_h / 2.0 + spacing
 
     center = rl.Vector2(rect.width / 2.0, center_y)
-    spinner_origin = rl.Vector2(TEXTURE_SIZE / 2.0, TEXTURE_SIZE / 2.0)
-    comma_position = rl.Vector2(center.x - TEXTURE_SIZE / 2.0, center.y - TEXTURE_SIZE / 2.0)
 
-    delta_time = rl.get_frame_time()
-    self._rotation = (self._rotation + DEGREES_PER_SECOND * delta_time) % 360.0
+    if self._anim_frames:
+      delta_time = min(max(rl.get_frame_time(), 0.0), 0.25)
+      self._anim_elapsed += delta_time
+      while self._anim_elapsed >= self._anim_frames[self._anim_index][1]:
+        self._anim_elapsed -= self._anim_frames[self._anim_index][1]
+        self._anim_index = (self._anim_index + 1) % len(self._anim_frames)
+      tex = self._anim_frames[self._anim_index][0]
+    else:
+      tex = self._comma_texture
 
-    # Draw rotating spinner and static comma logo
-    rl.draw_texture_pro(self._spinner_texture, rl.Rectangle(0, 0, TEXTURE_SIZE, TEXTURE_SIZE),
-                        rl.Rectangle(center.x, center.y, TEXTURE_SIZE, TEXTURE_SIZE),
-                        spinner_origin, self._rotation, rl.WHITE)
-    rl.draw_texture_v(self._comma_texture, comma_position, rl.WHITE)
+    if tex is not None:
+      rl.draw_texture_pro(
+        tex,
+        rl.Rectangle(0, 0, tex.width, tex.height),
+        rl.Rectangle(center.x - anim_w / 2.0, center.y - anim_h / 2.0, anim_w, anim_h),
+        rl.Vector2(0, 0),
+        0.0,
+        rl.WHITE,
+      )
 
     # Display the progress bar or text based on user input
     if self._progress is not None:
@@ -161,12 +245,15 @@ def _read_stdin():
 def main():
   gui_app.init_window("Spinner")
   spinner = Spinner()
-  for _ in gui_app.render():
-    text_list = _read_stdin()
-    for text in text_list:
-      spinner.set_text(text)
+  try:
+    for _ in gui_app.render():
+      text_list = _read_stdin()
+      for text in text_list:
+        spinner.set_text(text)
 
-    spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+      spinner.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))
+  finally:
+    spinner.close()
 
 
 if __name__ == "__main__":
