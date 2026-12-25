@@ -1,0 +1,95 @@
+{
+  "meta": {
+    "studio": "lxxnatic-sound-studio",
+    "version": 1,
+    "concept": "moon-stars-space",
+    "sampleRate": 48000,
+    "channels": 1,
+    "bitDepth": 16,
+    "savedAt": "2026-12-25T08:18:30.942Z"
+  },
+  "global": {
+    "masterGain": 0.9,
+    "pitchSemitones": -6,
+    "reverb": 1,
+    "brightness": 0.1
+  },
+  "masterTheme": "nebula_sonar",
+  "sounds": {
+    "engage": {
+      "file": "engage.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "disengage": {
+      "file": "disengage.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "refuse": {
+      "file": "refuse.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "tici_engaged": {
+      "file": "tici_engaged.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "tici_disengaged": {
+      "file": "tici_disengaged.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "prompt": {
+      "file": "prompt.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "prompt_distracted": {
+      "file": "prompt_distracted.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "warning_soft": {
+      "file": "warning_soft.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "warning_immediate": {
+      "file": "warning_immediate.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 0.5
+    },
+    "traffic_sign_green": {
+      "file": "traffic_sign_green.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1,
+      "replaceVoice": true
+    },
+    "traffic_sign_changed": {
+      "file": "traffic_sign_changed.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1,
+      "replaceVoice": true
+    },
+    "reverse_gear": {
+      "file": "reverse_gear.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1,
+      "replaceVoice": true
+    }
+  }
+}
