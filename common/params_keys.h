@@ -175,6 +175,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"NewUi", {PERSISTENT, INT, "0"}},
+    {"LxxnaticUiLayout", {PERSISTENT, INT, "2"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
     {"ClusterHudDebug", {PERSISTENT, INT, "0"}},
     {"ClusterHudBrightness", {PERSISTENT, INT, "0"}},

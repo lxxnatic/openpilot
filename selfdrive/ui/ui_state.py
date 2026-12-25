@@ -4,6 +4,7 @@ import time
 import threading
 from collections.abc import Callable
 from enum import Enum
+from pathlib import Path
 from cereal import messaging, car, log
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.jetlink_status import display_status as read_jetlink_status
@@ -23,12 +24,23 @@ NEW_UI_CLOCK = 2
 NEW_UI_ROBOT = 3
 NEW_UI_CHECK_S = 0.5   # how often the setting is re-read, so a change applies without a reboot
 
+LXXNATIC_UI_V1 = 1
+LXXNATIC_UI_V2 = 2
+LXXNATIC_UI_DEFAULT = LXXNATIC_UI_V2
+
 
 def new_ui_mode(value) -> int:
   """Map a stored NewUi value to a display mode; anything but an integer 0-3 is the Carrot UI."""
   if isinstance(value, int) and not isinstance(value, bool) and NEW_UI_CARROT <= value <= NEW_UI_ROBOT:
     return value
   return NEW_UI_CARROT
+
+
+def lxxnatic_ui_layout(value) -> int:
+  """Map a stored LxxnaticUiLayout value to 1 or 2; anything else defaults to 2."""
+  if isinstance(value, int) and not isinstance(value, bool) and LXXNATIC_UI_V1 <= value <= LXXNATIC_UI_V2:
+    return value
+  return LXXNATIC_UI_DEFAULT
 
 
 class UIStatus(Enum):
@@ -123,6 +135,9 @@ class UIState:
     self.clock_ui: bool = False   # 2: an analog clock replaces the onroad view
     self.robot_ui: bool = False   # 3: a robot face replaces the onroad view
     self._new_ui_update_time: float = float('-inf')
+    # LxxnaticUiLayout (NewUi 0 only): 1 = v1 compact, 2 = v2 bold (default).
+    self.lxxnatic_ui_layout: int = LXXNATIC_UI_DEFAULT
+    self._lxxnatic_ui_update_time: float = float('-inf')
 
     # Callbacks
     self._offroad_transition_callbacks: list[Callable[[], None]] = []
@@ -158,6 +173,7 @@ class UIState:
     self._update_jetlink_status()
     self._update_egpu_status()
     self._update_new_ui()
+    self._update_lxxnatic_ui_layout()
     if time.monotonic() - self._param_update_time > 5.0:
       self.update_params()
     device.update()
@@ -189,6 +205,23 @@ class UIState:
     self.new_ui = mode >= NEW_UI_WAYON
     self.clock_ui = mode == NEW_UI_CLOCK
     self.robot_ui = mode == NEW_UI_ROBOT
+
+  def _update_lxxnatic_ui_layout(self) -> None:
+    now = time.monotonic()
+    if now - self._lxxnatic_ui_update_time < NEW_UI_CHECK_S:
+      return
+    self._lxxnatic_ui_update_time = now
+    raw = None
+    try:
+      raw = self.params.get_int("LxxnaticUiLayout")
+    except Exception:
+      # Fallback for source hot-updates before params_pyx is rebuilt with the new key.
+      try:
+        param_path = Path(self.params.get_param_path()) / "LxxnaticUiLayout"
+        raw = int(param_path.read_text(encoding="utf-8").strip())
+      except Exception:
+        raw = None
+    self.lxxnatic_ui_layout = lxxnatic_ui_layout(raw)
 
   def _update_egpu_status(self) -> None:
     now = time.monotonic()

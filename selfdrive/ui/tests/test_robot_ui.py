@@ -240,3 +240,47 @@ def test_wayon_puts_the_jetson_badge_top_right_under_egpu_and_clears_it_for_aler
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
     assert calls[0][1].y >= 240 - 110
     setattr(state, face, False)
+
+
+@pytest.mark.parametrize(('stored', 'expected'), [(1, 1), (2, 2), (0, 2), (3, 2), (-1, 2),
+                                                  (None, 2), (True, 2), (False, 2), ('2', 2), (1.0, 2)])
+def test_lxxnatic_ui_layout_takes_only_1_or_2(ui, stored, expected):
+  assert ui.state.lxxnatic_ui_layout(stored) == expected
+
+
+def test_lxxnatic_ui_layout_polls_switches_and_falls_back_to_file(ui, monkeypatch, tmp_path):
+  state = ui.state.ui_state
+  reads = []
+  value = {'LxxnaticUiLayout': 1}
+  state.params = NS(get_int=lambda key: reads.append(key) or value[key], get_param_path=lambda: str(tmp_path))
+  state._lxxnatic_ui_update_time = float('-inf')
+  for now in (100., 100.3, 100.6):
+    monkeypatch.setattr(ui.state.time, 'monotonic', lambda now=now: now)
+    state._update_lxxnatic_ui_layout()
+  assert reads == ['LxxnaticUiLayout', 'LxxnaticUiLayout'] and state.lxxnatic_ui_layout == 1
+  value['LxxnaticUiLayout'] = 2
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.2)
+  state._update_lxxnatic_ui_layout()
+  assert state.lxxnatic_ui_layout == 2
+  (tmp_path / 'LxxnaticUiLayout').write_text('1\n', encoding='utf-8')
+  state.params = NS(get_int=Mock(side_effect=KeyError('UnknownKeyName')), get_param_path=lambda: str(tmp_path))
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.8)
+  state._update_lxxnatic_ui_layout()
+  assert state.lxxnatic_ui_layout == 1
+  state.params = NS(get_int=Mock(side_effect=OSError()), get_param_path=lambda: str(tmp_path / 'missing'))
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.4)
+  state._update_lxxnatic_ui_layout()
+  assert state.lxxnatic_ui_layout == 2
+
+
+def test_lxxnatic_ui_layout_is_registered_in_params_and_carrot_settings():
+  import json
+  keys = (ROOT / 'common' / 'params_keys.h').read_text()
+  assert '{"LxxnaticUiLayout", {PERSISTENT, INT, "2"}},' in keys
+  catalog = json.loads((ROOT / 'selfdrive' / 'carrot_settings.json').read_text())
+  entry = next(p for p in catalog['params'] if p['name'] == 'LxxnaticUiLayout')
+  assert (entry['min'], entry['max'], entry['default']) == (1, 2, 2)
+  disp_screen = next(
+    s for c in catalog['menu'] for s in c.get('groups', []) if s.get('id') == 'DISP_SCREEN'
+  )
+  assert 'LxxnaticUiLayout' in disp_screen['params']
