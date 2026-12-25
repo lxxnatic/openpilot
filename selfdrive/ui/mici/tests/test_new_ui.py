@@ -198,10 +198,10 @@ def test_real_hud_dispatch_reuses_one_wayon_instance_and_restores_legacy(scene, 
 
 def test_new_ui_is_display_only_and_existing_overlay_owners_remain():
   text = (ONROAD / 'augmented_road_view.py').read_text()
-  for fragment in ('self._model_renderer.render', 'self._alert_renderer.render', 'self._traffic_light.render',
+  for fragment in ('self._model_renderer.render', 'self._alert_renderer.render',
                    'self._hud_renderer.draw_jetlink_status', 'self._hud_renderer.draw_egpu_status'):
     assert fragment in text
-  for name in ('wayon_hud.py', 'blind_spot_indicators.py', 'lead_bar.py', 'clock_face.py'):
+  for name in ('wayon_hud.py', 'blind_spot_indicators.py', 'lead_bar.py', 'clock_face.py', 'lxxnatic_hud.py'):
     source = (ONROAD / name).read_text()
     assert all(forbidden not in source for forbidden in ('PubMaster', 'Params(', 'put_bool', 'put_int', 'controls_allowed'))
 

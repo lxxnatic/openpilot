@@ -95,6 +95,7 @@ def test_compact_hud_draws_only_the_egpu_badge_over_the_face(ui, monkeypatch):
   import pyray as rl
   from openpilot.selfdrive.ui.tests.test_egpu_badge import hud
   renderer, calls = hud(ui, 'compact', monkeypatch)
+  ui.state.ui_state.new_ui = True
   ui.state.ui_state.egpu_badge = ('eGPU', 'active')
   renderer.draw_egpu_status(rl.Rectangle(0, 0, 536, 240))  # full width: no status rail under the face
   ((status, bounds, font_size),) = calls
@@ -199,13 +200,13 @@ def test_carrot_ui_is_unchanged_and_offroad_shows_no_face(road_view):
   road_view.set_mode(0)
   road_view.view._render(None)
   calls = dict(road_view.calls)
-  narrow = 536 - road_view.side
-  assert calls['camera'] == calls['model'] == calls['hud'] == narrow and calls['fade'] == 476
-  assert 'robot' not in calls and 'clock' not in calls and 'egpu' not in calls and 'ball' in calls and calls['dm'] is True
+  assert calls['camera'] == calls['model'] == calls['hud'] == calls['fade'] == 536
+  assert not {'robot', 'clock', 'egpu', 'ball', 'traffic'} & calls.keys()
+  assert calls['dm'] is False
   road_view.calls.clear()
-  road_view.alert[0] = NS(visual_alert=None)                 # the Carrot UI keeps its DM icon under alerts
+  road_view.alert[0] = NS(visual_alert=None)
   road_view.view._render(None)
-  assert dict(road_view.calls)['dm'] is True
+  assert dict(road_view.calls)['dm'] is False
   road_view.alert[0] = None
   for mode in (2, 3):
     road_view.calls.clear()

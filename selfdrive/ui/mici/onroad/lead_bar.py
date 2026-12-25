@@ -31,7 +31,7 @@ class LeadBar:
     self._geometry = None
     self._previous = None
 
-  def draw(self, target: LeadBarTarget | None, now: float):
+  def draw(self, target: LeadBarTarget | None, now: float, color: tuple[int, int, int] | None = None):
     if not math.isfinite(now):
       self.reset()
       return
@@ -66,9 +66,9 @@ class LeadBar:
     if self._geometry is None or self.alpha <= 0.0:
       return
     x, y, width = self._geometry
-    color = self.RADAR_COLOR if self._target.radar else self.VISION_COLOR
+    rgb = color if color is not None else (self.RADAR_COLOR if self._target.radar else self.VISION_COLOR)
     # A thin dark underlay keeps the small bar visible over bright camera pixels.
     rl.draw_rectangle_rounded(rl.Rectangle(x - width / 2 - 1, y - 1, width + 2, self.HEIGHT + 2),
                               1.0, 6, rl.Color(0, 0, 0, round(160 * self.alpha)))
     rl.draw_rectangle_rounded(rl.Rectangle(x - width / 2, y, width, self.HEIGHT),
-                              1.0, 6, rl.Color(*color, round(255 * self.alpha)))
+                              1.0, 6, rl.Color(*rgb, round(255 * self.alpha)))

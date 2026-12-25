@@ -180,6 +180,10 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
   monkeypatch.setattr(module, 'draw_jetlink_detail', draw_detail)
   ui.state.ui_state.jetlink_badge = ('jetSON ERROR', 'error') if detail else ('jetSON READY', 'ready')
   ui.state.ui_state.jetlink_detail = detail
+  if kind == 'compact':
+    # Legacy stacked bottom-right layout belongs to NewUi 2/3 face modes.
+    ui.state.ui_state.new_ui = True
+    ui.state.ui_state.clock_ui = True
   width, height = (2160, 1080) if kind == 'wide' else (476, 240)
   renderer._render(rl.Rectangle(30, 20, width, height))
   if kind == 'compact':
@@ -200,9 +204,6 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
     draw.reset_mock()
     draw_detail.reset_mock()
     renderer.set_can_draw_top_icons(False)
-    renderer._render(rl.Rectangle(0, 0, width, height))
-    draw.assert_not_called()
-    draw_detail.assert_not_called()
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, width, height))
     draw.assert_called_once()
 
@@ -218,6 +219,8 @@ def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui
   draw, detail = Mock(), Mock()
   monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
   monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', detail)
+  ui.state.ui_state.new_ui = True
+  ui.state.ui_state.clock_ui = True
   ui.state.ui_state.jetlink_badge = ('jetSON READY', 'ready')
   ui.state.ui_state.jetlink_detail = 'Connection details'
   renderer.draw_jetlink_status(rl.Rectangle(30, 20, 476, 240), SimpleNamespace(status=status, size=size))
@@ -230,6 +233,18 @@ def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui
   else:
     draw.assert_not_called()
   detail.assert_not_called()
+
+
+def test_lxxnatic_jetlink_detail_delegates_and_yields_to_alerts(ui, monkeypatch):
+  renderer = object.__new__(ui.compact.HudRenderer)
+  calls = []
+  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_detail=lambda rect, alert=None: calls.append((rect, alert)))
+  ui.state.ui_state.new_ui = False
+  rect = rl.Rectangle(0, 0, 536, 240)
+  alert = SimpleNamespace(status=log.SelfdriveState.AlertStatus.normal, size=log.SelfdriveState.AlertSize.small)
+  renderer.draw_jetlink_status(rect, None)
+  renderer.draw_jetlink_status(rect, alert)
+  assert calls == [(rect, None), (rect, alert)]
 
 
 def test_compact_status_is_drawn_after_alert_in_real_view():

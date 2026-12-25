@@ -213,11 +213,11 @@ class AugmentedRoadView(CameraView):
     clock_ui = ui_state.started and getattr(ui_state, "clock_ui", False)
     face_ui = robot_ui or clock_ui
 
-    # Create inner content area with border padding
+    # Create full-width inner content area (NewUi 0 LXXNATIC and NewUi 1-3 all use full 536x240 width)
     self._content_rect = rl.Rectangle(
       self.rect.x,
       self.rect.y,
-      self.rect.width - (0 if new_ui else SIDE_PANEL_WIDTH),
+      self.rect.width,
       self.rect.height,
     )
 
@@ -246,19 +246,17 @@ class AugmentedRoadView(CameraView):
         # Draw all UI overlays
         self._model_renderer.render(self._content_rect)
 
-      # Fade out bottom of overlays for looks (stretched over the wider NewUi view)
-      if new_ui:
-        rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height),
-                            self._content_rect, rl.Vector2(0, 0), 0., rl.WHITE)
-      else:
-        rl.draw_texture_ex(self._fade_texture, rl.Vector2(self._content_rect.x, self._content_rect.y), 0.0, 1.0, rl.WHITE)
+      # Fade out bottom of overlays stretched across the full-width 536x240 view
+      rl.draw_texture_pro(self._fade_texture, rl.Rectangle(0, 0, self._fade_texture.width, self._fade_texture.height),
+                          self._content_rect, rl.Vector2(0, 0), 0., rl.WHITE)
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
 
-    # Hide DMoji when disengaged unless AlwaysOnDM is enabled; NewUi 1 also leaves the alert area to the alert
-    should_draw_dmoji = (not face_ui and not self._hud_renderer.drawing_top_icons() and ui_state.is_onroad() and
+    # DMoji is disabled in default LXXNATIC UI (NewUi 0, dmStatus.visible=false) and NewUi 2/3 faces;
+    # keep it for NewUi 1 (Wayon) when onroad, engaged or AlwaysOnDM, and no alert occupies the top.
+    should_draw_dmoji = (new_ui and not face_ui and not self._hud_renderer.drawing_top_icons() and ui_state.is_onroad() and
                          (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm) and
-                         (not new_ui or alert_to_render is None))
+                         alert_to_render is None)
     self._driver_state_renderer.set_should_draw(should_draw_dmoji)
     self._driver_state_renderer.set_position(self._rect.x + 16, self._rect.y + 10)
     self._driver_state_renderer.render()
@@ -281,13 +279,6 @@ class AugmentedRoadView(CameraView):
 
     # End clipping region
     rl.end_scissor_mode()
-
-    # Custom UI extension point - add custom overlays here
-    # Use self._content_rect for positioning within camera bounds
-    if not new_ui:
-      self._traffic_light.render(self.rect)
-      if not self._traffic_light.is_visible():
-        self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

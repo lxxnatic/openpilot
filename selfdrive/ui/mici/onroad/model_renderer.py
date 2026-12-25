@@ -38,6 +38,23 @@ LANE_LINE_COLORS = {
   UIStatus.ENGAGED: rl.Color(0, 255, 64, 255),
 }
 
+# LXXNATIC (NewUi 0) finalized studio palette
+LXXNATIC_THROTTLE_COLORS = [
+  rl.Color(26, 167, 255, 153),   # #1AA7FF @ 0.60
+  rl.Color(133, 208, 255, 107),  # mid sky-blue @ 0.42
+  rl.Color(240, 249, 255, 0),    # #F0F9FF @ 0.00
+]
+
+LXXNATIC_NO_THROTTLE_COLORS = [
+  rl.Color(240, 249, 255, 117),  # #F0F9FF @ 0.46
+  rl.Color(240, 249, 255, 76),   # #F0F9FF @ 0.30
+  rl.Color(240, 249, 255, 0),    # #F0F9FF @ 0.00
+]
+
+LXXNATIC_LANE_INNER = rl.Color(224, 242, 254, 255)  # #E0F2FE
+LXXNATIC_LANE_OUTER = rl.Color(232, 240, 252, 255)  # #E8F0FC
+LXXNATIC_LANE_WARN = rl.Color(252, 255, 77, 255)    # #FCFF4D
+
 
 @dataclass
 class ModelPoints:
@@ -129,7 +146,7 @@ class ModelRenderer(Widget):
     if context != self._lead_bar_context:
       self._lead_bar.reset()
       self._lead_bar_context = context
-    if not new_ui or not ui_state.started or not self._longitudinal_control:
+    if not ui_state.started or not self._longitudinal_control:
       self._lead_bar.reset()
       return
 
@@ -142,6 +159,7 @@ class ModelRenderer(Widget):
               (max_age is None or 0 <= now - sm.recv_time[service] <= max_age))
 
     target = None
+    lead_d_rel: float | None = None
     if (fresh('radarState', 0.35) and fresh('modelV2', 0.35) and fresh('liveCalibration') and
         self._model_frame >= ui_state.started_frame and self._clip_region is not None and self._path.raw_points.size):
       lead = sm['radarState'].leadOne
@@ -155,7 +173,30 @@ class ModelRenderer(Widget):
           x, y = (left[0] + right[0]) / 2, (left[1] + right[1]) / 2
           if rect.x <= x <= rect.x + rect.width and rect.y <= y <= rect.y + rect.height - LeadBar.HEIGHT:
             target = LeadBarTarget(x, y, abs(right[0] - left[0]) * 0.8, bool(lead.radar), int(lead.radarTrackId))
-    self._lead_bar.draw(target, now)
+            lead_d_rel = float(lead.dRel)
+    if new_ui:
+      self._lead_bar.draw(target, now)
+      return
+
+    self._lead_bar.draw(target, now, color=(255, 255, 255))
+    geom = getattr(self._lead_bar, "_geometry", None)
+    alpha = float(getattr(self._lead_bar, "alpha", 0.0))
+    if target is not None and lead_d_rel is not None and geom is not None and alpha > 0.05:
+      from openpilot.selfdrive.ui.mici.onroad.lxxnatic_hud import get_asta_fonts
+      bar_x, bar_y, bar_w = geom
+      fonts = get_asta_fonts()
+      d_txt = f"{round(lead_d_rel)}m"
+      tw, _ = fonts.measure(d_txt, 9.5, "semibold", 0.02)
+      pw = tw + 14.0
+      ph = 16.0
+      px = max(rect.x + 6.0, min(rect.x + rect.width - pw - 6.0, bar_x - pw * 0.5))
+      py = max(rect.y + 34.0, bar_y - max(30.0, bar_w * 1.05) - 21.0)
+      pill = rl.Rectangle(px, py, pw, ph)
+      roundness = min(1.0, 12.0 / ph)
+      rl.draw_rectangle_rounded(pill, roundness, 8, rl.Color(0, 0, 0, round(204 * alpha)))
+      rl.draw_rectangle_rounded_lines_ex(pill, roundness, 8, 1.0, rl.Color(255, 255, 255, round(89 * alpha)))
+      fonts.draw_centered(d_txt, px + pw * 0.5, py + ph * 0.5 + 0.3, 9.5,
+                          rl.Color(255, 255, 255, round(255 * alpha)), "semibold", 0.02, shadow=False)
 
   def _paint(self, rect: rl.Rectangle, new_ui: bool = False):
     sm = ui_state.sm
@@ -184,7 +225,6 @@ class ModelRenderer(Widget):
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
-    render_lead_indicator = self._longitudinal_control and radar_state is not None
 
     # Update model data when needed
     model_updated = sm.updated['modelV2']
@@ -197,25 +237,20 @@ class ModelRenderer(Widget):
       if path_x_array.size == 0:
         return
 
-      self._update_model(lead_one, path_x_array)
-      if render_lead_indicator and not new_ui:
-        self._update_leads_carrot(radar_state, path_x_array)
-        
+      self._update_model(lead_one, path_x_array, new_ui)
+
       if ui_state.show_radar_info > 0 and radar_state is not None:
         self._update_radar_info(radar_state, path_x_array)
       else:
         self._radar_info_items = []
-        
+
       self._transform_dirty = False
 
-    # Draw elements (hide when disengaged)
+    # Draw elements (hide path when disengaged)
     self._draw_lane_lines()
     if ui_state.status != UIStatus.DISENGAGED:
-      #self._draw_lane_lines()
       self._draw_path(sm)
 
-    if render_lead_indicator and radar_state and not new_ui:
-      self._draw_lead_indicator()
     if ui_state.show_radar_info > 0:
       self._draw_radar_info()
       
@@ -316,7 +351,7 @@ class ModelRenderer(Widget):
       else:
         self._lead_pt_filt[0] = None
         
-  def _update_model(self, lead, path_x_array):
+  def _update_model(self, lead, path_x_array, new_ui: bool = False):
     """Update model visualization data based on model message"""
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0], max_distance)
@@ -348,7 +383,7 @@ class ModelRenderer(Widget):
       high_pass_acceleration = self._acceleration_x_filter.x - self._acceleration_x_filter2.x
       y_off = np.interp(high_pass_acceleration, [-1, 0, 1], [0.9 * 2, 0.9, 0.9 / 2])
     else:
-      y_off = 0.9
+      y_off = 0.9 if new_ui else 0.78
 
     max_idx = self._get_path_length_idx(path_x_array, max_distance)
     self._path.projected_points = self._map_line_to_polygon(
@@ -445,6 +480,22 @@ class ModelRenderer(Widget):
 
     return color
 
+  def _get_lxxnatic_ll_color(self, prob: float, adjacent: bool, left: bool):
+    engaged = ui_state.status != UIStatus.DISENGAGED or getattr(ui_state, "lat_active", False)
+    if adjacent and engaged:
+      alpha = int(np.clip(prob, 0.0, 1.0) * 255)
+      color = rl.Color(LXXNATIC_LANE_INNER.r, LXXNATIC_LANE_INNER.g, LXXNATIC_LANE_INNER.b, alpha)
+      torque = self._torque_filter.x
+      if abs(torque) > 0.6 and (left == (torque > 0)):
+        color = blend_colors(
+          color,
+          rl.Color(LXXNATIC_LANE_WARN.r, LXXNATIC_LANE_WARN.g, LXXNATIC_LANE_WARN.b, alpha),
+          float(np.interp(abs(torque), [0.6, 0.8], [0.0, 1.0])),
+        )
+      return color
+    alpha = int(np.clip(prob * 0.55, 0.0, 0.55) * 255)
+    return rl.Color(LXXNATIC_LANE_OUTER.r, LXXNATIC_LANE_OUTER.g, LXXNATIC_LANE_OUTER.b, alpha)
+
   def _draw_lane_lines(self):
     """Draw lane lines and road edges"""
     if getattr(ui_state, "new_ui", False):
@@ -459,20 +510,19 @@ class ModelRenderer(Widget):
           draw_polygon(self._rect, road_edge.projected_points, rl.Color(255, 255, 255, alpha))
       return
 
-    """Two closest lines should be green (lane line or road edges)"""
+    # NewUi 0 (LXXNATIC): crisp sky-white inner lanes (#E0F2FE) and softer outer lanes (#E8F0FC)
     for i, lane_line in enumerate(self._lane_lines):
       if lane_line.projected_points.size == 0:
         continue
 
-      color = self._get_ll_color(float(self._lane_line_probs[i]), i in (1, 2), i in (0, 1))
+      color = self._get_lxxnatic_ll_color(float(self._lane_line_probs[i]), i in (1, 2), i in (0, 1))
       draw_polygon(self._rect, lane_line.projected_points, color)
 
     for i, road_edge in enumerate(self._road_edges):
       if road_edge.projected_points.size == 0:
         continue
 
-      # if closest lane lines are not confident, make road edges green
-      color = self._get_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)
+      color = self._get_lxxnatic_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)
       draw_polygon(self._rect, road_edge.projected_points, color)
 
   def _draw_path(self, sm):
@@ -494,7 +544,11 @@ class ModelRenderer(Widget):
     else:
       # Blend throttle/no throttle colors based on transition
       blend_factor = round(self._blend_filter.x * 100) / 100
-      blended_colors = self._blend_colors(NO_THROTTLE_COLORS, THROTTLE_COLORS, blend_factor)
+      if getattr(ui_state, "new_ui", False):
+        no_throttle_colors, throttle_colors = NO_THROTTLE_COLORS, THROTTLE_COLORS
+      else:
+        no_throttle_colors, throttle_colors = LXXNATIC_NO_THROTTLE_COLORS, LXXNATIC_THROTTLE_COLORS
+      blended_colors = self._blend_colors(no_throttle_colors, throttle_colors, blend_factor)
       gradient = Gradient(
         start=(0.0, 1.0),  # Bottom of path
         end=(0.0, 0.0),  # Top of path

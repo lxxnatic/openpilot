@@ -144,7 +144,10 @@ def lead_renderer(monkeypatch):
 
   renderer = object.__new__(module.ModelRenderer)
   calls = []
-  renderer._lead_bar = SimpleNamespace(draw=lambda *args: calls.append(args), reset=lambda: None)
+  renderer._lead_bar = SimpleNamespace(
+    draw=lambda target, now, color=None: calls.append((target, now) if color is None else (target, now, color)),
+    reset=lambda: None,
+  )
   renderer._lead_bar_context = None
   renderer._longitudinal_control = True
   renderer._model_frame = 20
@@ -243,10 +246,12 @@ def test_context_change_clears_old_bar(lead_renderer, change):
   calls.clear()
   draw(module, renderer, state, width)
   assert resets
-  if change in ('offroad', 'legacy', 'no_longitudinal'):
+  if change in ('offroad', 'no_longitudinal'):
     assert not calls
   elif change == 'session':
     assert calls == [(None, 100.0)]
+  elif change == 'legacy':
+    assert len(calls) == 1 and calls[0][2] == (255, 255, 255)
 
 
 def test_bar_is_drawn_every_frame_also_when_the_road_layer_returns_early(lead_renderer):
@@ -269,7 +274,7 @@ def test_toggling_the_layout_requests_reprojection(lead_renderer):
 
 
 @pytest.mark.parametrize('new_ui', [False, True])
-def test_carrot_lead_box_remains_only_in_the_carrot_layout(lead_renderer, new_ui):
+def test_carrot_lead_box_is_disabled_in_both_layouts(lead_renderer, new_ui):
   module, renderer, state, _, _ = lead_renderer
   state.new_ui = new_ui
   state.status = module.UIStatus.DISENGAGED
@@ -287,7 +292,7 @@ def test_carrot_lead_box_remains_only_in_the_carrot_layout(lead_renderer, new_ui
   renderer._draw_lead_indicator = lambda: draws.append(True)
   renderer._draw_lane_lines = lambda: None
   renderer._paint(module.rl.Rectangle(0, 0, 536, 240), new_ui)
-  assert len(updates) == len(draws) == (0 if new_ui else 1)
+  assert len(updates) == len(draws) == 0
 
 
 @pytest.mark.parametrize('distance,lateral', [(10, 0), (20, -1), (20, 1), (50, 0), (90, 0)])
