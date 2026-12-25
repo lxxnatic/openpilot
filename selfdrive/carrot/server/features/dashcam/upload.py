@@ -101,8 +101,8 @@ def decode_obfuscated(value: str, key: str) -> str:
 
 
 def uses_carrot_upload_server(base_url: str | None) -> bool:
-  """True only when the logs went to the Carrot upload server."""
-  if base_url is None:
+  """True only when the logs went to the configured Carrot upload server."""
+  if not base_url or not CARROT_WEB_UPLOAD_URL:
     return False
   try:
     return normalize_base_url(base_url).casefold() == normalize_base_url(CARROT_WEB_UPLOAD_URL).casefold()

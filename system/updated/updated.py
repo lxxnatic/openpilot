@@ -221,7 +221,7 @@ def handle_agnos_update() -> None:
   set_offroad_alert("Offroad_NeosUpdate", True)
 
   manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
-  # AGNOS 19.8-carrot ships separate boot images for comma 3 (tici); match launch_chffrplus.sh.
+  # AGNOS 20.8 targets comma 3X/4; comma 3 (tici) stays on AGNOS 19.8-carrot (agnos-tici.json).
   try:
     with open("/sys/firmware/devicetree/base/model") as f:
       model = f.read().replace("\x00", "").strip().lower().removeprefix("comma ")

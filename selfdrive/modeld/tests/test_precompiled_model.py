@@ -362,3 +362,52 @@ def test_model_outside_the_catalog_has_no_runtime_pin():
   value, _ = catalog()
   assert C.pinned_egpu_runtimes('a' * 64) == frozenset()
   assert pm.validate_catalog(value, 'a' * 64, 'https://nas.example/precompiled.json') is value
+
+
+def test_spt_catalog_validation_and_install(tmp_path, monkeypatch):
+  from openpilot.selfdrive.modeld import spt_catalog
+  from openpilot.selfdrive.modeld.big_model import BigModelManifest, model_path
+
+  sample_digest = next(iter(spt_catalog.pins()))
+  fake_pin = copy.deepcopy(spt_catalog.pins()[sample_digest])
+  payload = b'spt-fake-binary'
+  runtime_buf = io.BytesIO()
+  with tarfile.open(fileobj=runtime_buf, mode='w:gz') as tar:
+    for name in ('examples/openpilot/compile_warp.py', 'tinygrad/__init__.py'):
+      entry = tarfile.TarInfo(name)
+      entry.size = 1
+      tar.addfile(entry, io.BytesIO(b'\n'))
+  runtime_bytes = runtime_buf.getvalue()
+  fake_pin.update(
+    sha256=hashlib.sha256(payload).hexdigest(),
+    size=len(payload),
+    url='https://huggingface.co/datasets/sunnypilot/sunnypilot_models_v1/resolve/main/fake.pkl',
+  )
+  fake_runtime = {
+    'url': 'https://upload.shind0.synology.me/models/comma4-big-springbock-165e00a3/precompiled-runtime.tar.gz',
+    'size': len(runtime_bytes),
+    'sha256': hashlib.sha256(runtime_bytes).hexdigest(),
+  }
+  monkeypatch.setattr(spt_catalog, 'pins', lambda: {fake_pin['sha256']: fake_pin})
+  monkeypatch.setattr(spt_catalog, 'RUNTIME', fake_runtime)
+  monkeypatch.setattr(pm.egpu_firmware, 'prefetch', lambda *a, **kw: None)
+  monkeypatch.setattr(pm.egpu_firmware, 'ready', lambda *a, **kw: True)
+
+  expected = spt_catalog.catalog_for(fake_pin['sha256'])
+  assert pm.validate_catalog(copy.deepcopy(expected), fake_pin['sha256'], fake_pin['url']) == expected
+  tampered = copy.deepcopy(expected)
+  tampered['runtime']['url'] = 'https://evil.example/runtime.tar.gz'
+  with pytest.raises(ValueError, match='differs from source pin'):
+    pm.validate_catalog(tampered, fake_pin['sha256'], fake_pin['url'])
+
+  model = BigModelManifest('spt-' + fake_pin['sha256'][:12], 'driving_tinygrad.pkl', len(payload), fake_pin['sha256'], fake_pin['url'])
+  model_path(model, tmp_path).write_bytes(payload)
+
+  def fetch(request, **kwargs):
+    assert request.full_url == fake_runtime['url']
+    return Response(runtime_bytes)
+
+  monkeypatch.setattr(pm, 'urlopen', fetch)
+  installed_path = pm.ensure_precompiled(model, tmp_path)
+  assert installed_path is not None and installed_path.read_bytes() == payload
+  assert pm.installed(model, tmp_path) == installed_path

@@ -52,7 +52,7 @@ NAVI_IMAGE_PARAM = "CarrotNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
-AUTO_ONROAD_DIAGNOSTICS = os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
+AUTO_ONROAD_DIAGNOSTICS = os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "0").strip().lower() in ("1", "true", "yes", "on")
 AUTO_ONROAD_TMUX_DELAY_SECONDS = float(os.environ.get("CARROT_AUTO_ONROAD_TMUX_DELAY_SECONDS", "60"))
 CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS = 60.0
 
@@ -710,10 +710,20 @@ class CarrotMan:
       print(f"TMUX creation error: {e}")
       return False
 
+  def has_tmux_upload_target(self):
+    http_url = os.environ.get("CARROT_TMUX_WEB_UPLOAD_URL", "").strip()
+    ftp_server = os.environ.get("CARROT_TMUX_FTP_HOST", "").strip()
+    ftp_user = os.environ.get("CARROT_TMUX_FTP_USER", "").strip()
+    ftp_password = os.environ.get("CARROT_TMUX_FTP_PASSWORD", "").strip()
+    return bool(http_url or (ftp_server and ftp_user and ftp_password))
+
   def send_tmux(self, ftp_password, tmux_why, send_settings=False):
-    ftp_server = "shind0.synology.me"
-    ftp_port = 8021
-    ftp_username = "carrotpilot"
+    ftp_server = os.environ.get("CARROT_TMUX_FTP_HOST", "").strip()
+    ftp_port = int(os.environ.get("CARROT_TMUX_FTP_PORT", "21"))
+    ftp_username = os.environ.get("CARROT_TMUX_FTP_USER", "").strip()
+    ftp_password = str(ftp_password or os.environ.get("CARROT_TMUX_FTP_PASSWORD", "")).strip()
+    if not (ftp_server and ftp_username and ftp_password):
+      return False
     ftp = FTP(timeout=10)
     try:
       ftp.connect(ftp_server, ftp_port, timeout=10)
@@ -780,7 +790,9 @@ class CarrotMan:
       v = Params().get(key) or ""
       return v.decode("utf-8", errors="ignore") if isinstance(v, bytes) else v
 
-    url = "https://tmux.carrotpilot.app/upload"
+    url = os.environ.get("CARROT_TMUX_WEB_UPLOAD_URL", "").strip()
+    if not url:
+      return None
 
     payload = {
       "car_name"          : _pstr("CarName"),
@@ -965,8 +977,11 @@ class CarrotMan:
               else:
                 onroad_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
 
-            if onroad_tmux_captured and networkConnected and now >= onroad_tmux_next_attempt_at:
-              ftp_ok = self.send_tmux("Ekdrmsvkdlffjt7710", "onroad", send_settings = True)
+            if onroad_tmux_captured and not self.has_tmux_upload_target():
+              print("[carrot_man] onroad tmux captured locally; upload disabled (no target configured)")
+              is_tmux_sent = True
+            elif onroad_tmux_captured and networkConnected and now >= onroad_tmux_next_attempt_at:
+              ftp_ok = self.send_tmux("", "onroad", send_settings = True)
               http_response = self.send_tmux_http("onroad", send_settings = True)
               http_ok = http_response is not None and getattr(http_response, "ok", False)
               if ftp_ok or http_ok:
@@ -984,8 +999,14 @@ class CarrotMan:
               pending_tmux_next_attempt_at = now + CARROT_EXCEPTION_UPLOAD_RETRY_SECONDS
               reset_carrot_exception_tmux_send_queue()
 
-          if pending_tmux_reason is not None and networkConnected and now >= pending_tmux_next_attempt_at:
-            ftp_ok = self.send_tmux("Ekdrmsvkdlffjt7710", pending_tmux_reason)
+          if pending_tmux_reason is not None and not self.has_tmux_upload_target():
+            print(f"[carrot_man] tmux captured locally for {pending_tmux_reason}; upload disabled (no target configured)")
+            self.params.put("CarrotException", "")
+            pending_tmux_reason = None
+            pending_tmux_next_attempt_at = 0.0
+            reset_carrot_exception_tmux_send_queue()
+          elif pending_tmux_reason is not None and networkConnected and now >= pending_tmux_next_attempt_at:
+            ftp_ok = self.send_tmux("", pending_tmux_reason)
             http_response = self.send_tmux_http(pending_tmux_reason, send_settings = False)
             http_ok = http_response is not None and getattr(http_response, "ok", False)
             if ftp_ok or http_ok:

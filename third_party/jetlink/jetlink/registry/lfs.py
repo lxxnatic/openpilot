@@ -6,15 +6,13 @@ See the LICENSE file in the root directory for more details.
 
 Getting a large model's ONNX by its git-lfs oid.
 
-comma overwrites one file per model, so the commit is the only name a big
-model's ONNX has. GitHub's raw host serves the LFS pointer for any commit it
-holds, merged or not, and that pointer carries the oid and size the comma will
-ask a jetlink server for. The bytes themselves are on comma's LFS servers,
-which is GitLab and not GitHub: each is asked in turn because which one has an
-object varies with the model's age.
+Since openpilot #39206 comma's own LFS client stores objects in a HuggingFace
+bucket, read by oid; the older LFS servers, and comma's model repo for the
+exports behind a precompiled pkl, speak the LFS batch protocol, and which one
+has an object varies with the model's age, so each is asked in turn.
 
-This mirrors the fork's openpilot/sunnypilot/accelerators/jetlink/lfs.py: same
-URLs, same endpoint order, same verify rules, no openpilot imports.
+Retains POINTER_URL, parse_pointer_text, and fetch_pointer for registry/cli
+compatibility. No openpilot imports.
 """
 from __future__ import annotations
 
@@ -29,12 +27,22 @@ from pathlib import Path
 
 from jetlink.registry.catalog import NetworkError, RegistryError, VerifyError, is_sha256
 
+__all__ = [
+  'BUCKET', 'DRIVING_MODELS_REPO', 'LFS_ENDPOINTS', 'POINTER_URL',
+  'Pointer', 'ProgressFn', 'StopFn', 'fetch_pointer',
+  'lfs_download', 'lfs_hrefs', 'lfs_resolve', 'parse_pointer_text',
+]
+
 log = logging.getLogger('jetlink.registry')
 
 POINTER_URL = 'https://raw.githubusercontent.com/commaai/openpilot/{ref}/openpilot/selfdrive/modeld/models/big_driving_supercombo.onnx'
+BUCKET = 'https://huggingface.co/buckets/commaai/openpilot-lfs'
+DRIVING_MODELS_REPO = 'commaai/openpilot_driving_models'
 LFS_ENDPOINTS = (
+  BUCKET,
   'https://gitlab.com/commaai/openpilot-lfs.git/info/lfs',      # every object, older and PR-branch models included
-  'https://huggingface.co/commaai/openpilot-lfs.git/info/lfs',  # where comma is moving them; the current ones
+  'https://huggingface.co/commaai/openpilot-lfs.git/info/lfs',  # the current ones
+  f'https://huggingface.co/{DRIVING_MODELS_REPO}.git/info/lfs',  # the exports behind a precompiled pkl
 )
 LFS_MEDIA_TYPE = 'application/vnd.git-lfs+json'
 POINTER_TIMEOUT = 10.0
@@ -91,13 +99,29 @@ def fetch_pointer(ref: str, timeout: float = POINTER_TIMEOUT, opener=None) -> Po
   return pointer
 
 
+def _bucket_href(bucket: str, pointer: Pointer, timeout: float, opener) -> str | None:
+  """A bucket's address for the object, or None when it does not have it or
+  cannot be reached: its first byte is asked for, as cheap as a HEAD."""
+  url = f"{bucket}/resolve/sha256/{pointer.oid}"
+  try:
+    with opener(urllib.request.Request(url, headers={'Range': 'bytes=0-0'}), timeout=timeout) as response:
+      response.read(1)
+  except (OSError, ValueError) as e:
+    log.warning("%s has no %s (%s)", bucket, pointer.oid[:16], e)
+    return None
+  return url
+
+
 def lfs_resolve(endpoint: str, pointer: Pointer, timeout: float = CONNECT_TIMEOUT, opener=None) -> str | None:
   """Ask one LFS server for a download href, or None if it does not have it.
+  A HuggingFace bucket is asked for the object itself.
 
   A server that is down is not different from a server that lacks the object:
   either way the caller moves to the next one, so nothing raises here.
   """
   opener = opener or urllib.request.urlopen
+  if '/buckets/' in endpoint:
+    return _bucket_href(endpoint, pointer, timeout, opener)
   body = json.dumps({
     'operation': 'download',
     'transfers': ['basic'],
@@ -124,48 +148,64 @@ def lfs_resolve(endpoint: str, pointer: Pointer, timeout: float = CONNECT_TIMEOU
   return None
 
 
+def lfs_hrefs(endpoints, pointer: Pointer, timeout: float = CONNECT_TIMEOUT, opener=None):
+  """Each of `endpoints` that has the object, in order, with its download href."""
+  for endpoint in endpoints:
+    href = lfs_resolve(endpoint, pointer, timeout=timeout, opener=opener)
+    if href is not None:
+      yield endpoint, href
+
+
 def lfs_download(href: str, pointer: Pointer, dest: Path, progress: ProgressFn | None = None,
                  should_stop: StopFn | None = None, opener=None) -> Path:
   """Stream to a .part file, hashing as we go, and only then take the name.
 
   A half-written model must never sit where the next start would hand it to a
-  backend to build from.
+  backend to build from. A transfer that stalls or is stopped keeps its .part,
+  and the next call carries on from it with a Range request. Only bytes that
+  prove wrong are dropped.
   """
   opener = opener or urllib.request.urlopen
   dest = Path(dest)
   dest.parent.mkdir(parents=True, exist_ok=True)
-  free = shutil.disk_usage(dest.parent).free
-  if free < pointer.size + FREE_SLACK:
-    raise RegistryError(f"need {pointer.size >> 20} MB for the model, {free >> 20} MB free")
-
   part = dest.with_name(dest.name + '.part')
   digest = hashlib.sha256()
-  written = 0
+  written = _resume_from(part, pointer.size, digest)
+  free = shutil.disk_usage(dest.parent).free
+  if free < pointer.size - written + FREE_SLACK:
+    raise RegistryError(f"need {(pointer.size - written) >> 20} MB more for the model, {free >> 20} MB free")
+
   # Whole percent only: a gigabyte at 4 MB a chunk would call this a few
   # hundred times and the callback may write a param or a socket line.
   reported = -1
-  try:
-    with opener(href, timeout=CONNECT_TIMEOUT) as response, open(part, 'wb') as out:
-      while True:
-        if should_stop is not None and should_stop():
-          raise RegistryError('download cancelled')
-        chunk = response.read(CHUNK)
-        if not chunk:
-          break
-        out.write(chunk)
-        digest.update(chunk)
-        written += len(chunk)
-        if progress is not None and pointer.size:
-          percent = int(100 * written / pointer.size)
-          if percent != reported:
-            reported = percent
-            progress(min(1.0, written / pointer.size))
-  except RegistryError:
-    part.unlink(missing_ok=True)
-    raise
-  except Exception as e:
-    part.unlink(missing_ok=True)
-    raise NetworkError(f"could not download {pointer.oid[:16]}: {e}") from e
+  if written < pointer.size:
+    request = urllib.request.Request(href, headers={'Range': f'bytes={written}-'}) if written else href
+    try:
+      with opener(request, timeout=CONNECT_TIMEOUT) as response:
+        status = getattr(response, 'status', 200)
+        if written and status != 206:
+          # the server ignored the Range and sends the whole object
+          log.warning("%s: no partial content, downloading from the start", pointer.oid[:16])
+          digest, written = hashlib.sha256(), 0
+        with open(part, 'ab' if written else 'wb') as out:
+          while True:
+            if should_stop is not None and should_stop():
+              raise RegistryError('download stopped')
+            chunk = response.read(CHUNK)
+            if not chunk:
+              break
+            out.write(chunk)
+            digest.update(chunk)
+            written += len(chunk)
+            if progress is not None and pointer.size:
+              percent = int(100 * written / pointer.size)
+              if percent != reported:
+                reported = percent
+                progress(min(1.0, written / pointer.size))
+    except RegistryError:
+      raise
+    except Exception as e:
+      raise NetworkError(f"could not download {pointer.oid[:16]}: {e}") from e
 
   if written != pointer.size:
     part.unlink(missing_ok=True)
@@ -178,3 +218,21 @@ def lfs_download(href: str, pointer: Pointer, dest: Path, progress: ProgressFn |
   if progress is not None:
     progress(1.0)
   return dest
+
+
+def _resume_from(part: Path, size: int, digest) -> int:
+  """How much of the model an earlier attempt left in `part`, hashed into
+  `digest`; 0, with the file gone, for anything that cannot be a prefix."""
+  try:
+    have = part.stat().st_size
+  except OSError:
+    return 0
+  if have > size:
+    part.unlink(missing_ok=True)
+    return 0
+  buf = bytearray(CHUNK)
+  view = memoryview(buf)
+  with open(part, 'rb') as f:
+    while n := f.readinto(buf):
+      digest.update(view[:n])
+  return have

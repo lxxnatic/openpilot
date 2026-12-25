@@ -15,7 +15,6 @@ from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, approved_
 from jetlink.client import EngineMissing
 from jetlink.transport.base import LinkTimeout
 
-MODEL_URL = 'https://upload.shind0.synology.me/models/carrot-jetlink-cinque-v2/big_driving_supercombo.onnx'
 CACHE = Path('/data/models/carrot-jetlink-mac')
 
 
@@ -31,6 +30,9 @@ def require_setup(offroad, connected):
 
 
 def model_file(offroad, connected, progress, cache=CACHE):
+  from jetlink.registry.lfs import Pointer
+  from openpilot.selfdrive.modeld.jetlink import onnx_catalog
+
   require_setup(offroad, connected)
   deadline = time.monotonic() + 1800
   cache.mkdir(parents=True, exist_ok=True)
@@ -46,37 +48,23 @@ def model_file(offroad, connected, progress, cache=CACHE):
       return target
   if shutil.disk_usage(cache).free < SPEC.nbytes + (64 << 20):
     raise OSError('Not enough free space for the Jetlink model')
-  fd, name = tempfile.mkstemp(dir=cache, prefix='download-', suffix='.part')
-  temporary = Path(name)
-  try:
-    progress('download', 0., 'Downloading Cinque v2 for Jetlink')
-    with os.fdopen(fd, 'wb') as output:
-      with urllib.request.urlopen(MODEL_URL, timeout=10) as response:
-        if response.geturl() != MODEL_URL:
-          raise ValueError('Unexpected Jetlink model download redirect')
-        count, value = 0, hashlib.sha256()
-        while True:
-          require_setup(offroad, connected)
-          if time.monotonic() >= deadline:
-            raise TimeoutError('Jetlink model download exceeded 30 minutes')
-          block = response.read(1 << 20)
-          if not block:
-            break
-          count += len(block)
-          if count > SPEC.nbytes:
-            raise ValueError('Oversized Jetlink model download')
-          output.write(block)
-          value.update(block)
-          progress('download', count / SPEC.nbytes, 'Downloading Cinque v2 for Jetlink')
-      if count != SPEC.nbytes or value.hexdigest() != SPEC.sha256:
-        raise ValueError('Jetlink model checksum/size mismatch')
-      require_setup(offroad, connected)
-      output.flush()
-      os.fsync(output.fileno())
-    os.replace(temporary, target)
-    return target
-  finally:
-    temporary.unlink(missing_ok=True)
+
+  def check_stop():
+    require_setup(offroad, connected)
+    if time.monotonic() >= deadline:
+      raise TimeoutError('Jetlink model download exceeded 30 minutes')
+    return False
+
+  def on_progress(frac):
+    progress('download', frac, 'Downloading Cinque v2 for Jetlink')
+
+  progress('download', 0., 'Downloading Cinque v2 for Jetlink')
+  return onnx_catalog.download_onnx(
+    Pointer(SPEC.sha256, SPEC.nbytes),
+    target,
+    progress=on_progress,
+    should_stop=check_stop,
+  )
 
 
 class PreparationTransport:

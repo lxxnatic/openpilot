@@ -686,7 +686,7 @@ class ClusterUiRenderer(Layout3DrawMixin):
         self,
         width: int = DESIGN_WIDTH,
         height: int = DESIGN_HEIGHT,
-        title: str = "carrotpilot cluster",
+        title: str = "LXXNATIC cluster",
         target_fps: int = 0,
         theme_mode: str = "auto",
         screen_mode: int = 0,

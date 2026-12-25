@@ -16,7 +16,17 @@ export VECLIB_MAXIMUM_THREADS=1
 export QCOM_PRIORITY=12
 
 if [ -z "$AGNOS_VERSION" ]; then
-  export AGNOS_VERSION="19.8-carrot-bt1"
+  _agnos_model=""
+  if [ -r /sys/firmware/devicetree/base/model ]; then
+    _agnos_model="$(tr -d '\000\r\n' < /sys/firmware/devicetree/base/model 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+    _agnos_model="${_agnos_model#comma }"
+  fi
+  if [ "$_agnos_model" = "c3" ] || [ "$_agnos_model" = "tici" ]; then
+    export AGNOS_VERSION="19.8-carrot-bt1"
+  else
+    export AGNOS_VERSION="20.8"
+  fi
+  unset _agnos_model
 fi
 
 export STAGING_ROOT="/data/safe_staging"

@@ -40,7 +40,18 @@ def synchronized(fn):
 
 
 def catalog():
-  return json.loads((DIRECTORY / 'catalog.json').read_text(encoding='utf-8'))
+  from openpilot.selfdrive.modeld.spt_catalog import RUNTIME, manifest, pins
+  entries = json.loads((DIRECTORY / 'catalog.json').read_text(encoding='utf-8'))
+  for digest, pin in pins().items():
+    model = manifest(digest)
+    entries[model['model_id']] = {
+      'name': pin['name'] + ' (SPT)',
+      'egpu_only': True,
+      'egpu': model,
+      'egpu_runtime_sha256': RUNTIME['sha256'],
+      'manifest_url': model['url'],
+    }
+  return entries
 
 
 def pinned_egpu_runtimes(model_sha256):
@@ -136,6 +147,8 @@ def model_spec(key):
 
 
 def noo(key):
+  if catalog()[key].get('egpu_only'):
+    return False
   inputs = model_spec(key)['input_shapes']
   return inputs.get('nav_map') == [1, 1, 256, 256] and inputs.get('navigation') == [1, 47]
 

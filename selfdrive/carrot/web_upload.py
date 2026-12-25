@@ -11,12 +11,11 @@ from typing import Any
 from aiohttp import ClientSession, ClientTimeout
 
 
-# WIP-FR: every comma on this branch uploads dashcam logs to the branch maintainer's receiver (Tailscale Funnel
-# upload door; nothing can be read back through it). The Carrot server stays selectable by URL only through
-# CARROT_WEB_UPLOAD_URL, since its old saved default is migrated here.
-DEFAULT_WEB_UPLOAD_URL = "https://hyuklee-server.tail815b6e.ts.net/carrot-upload"
-CARROT_WEB_UPLOAD_URL = "https://upload.shind0.synology.me"
-DEFAULT_TMUX_WEB_UPLOAD_URL = "https://tmux.carrotpilot.app/upload"
+# External upload servers are disabled by default unless explicitly configured
+# via environment variables or web settings.
+DEFAULT_WEB_UPLOAD_URL = ""
+CARROT_WEB_UPLOAD_URL = ""
+DEFAULT_TMUX_WEB_UPLOAD_URL = ""
 
 
 def normalize_base_url(value: Any, default: str = "") -> str:
@@ -44,15 +43,8 @@ def web_upload_settings(settings: Mapping[str, Any] | None = None) -> tuple[str,
 
 
 def tmux_upload_settings(settings: Mapping[str, Any] | None = None) -> tuple[str, str]:
-  """Server for the DSM copy of tmux diagnostics (sent automatically after drives and exceptions).
-
-  WIP-FR's dashcam receiver takes dashcam uploads only, so while it is the configured target the
-  diagnostics keep going to the Carrot server, as before the default changed.
-  """
-  base_url, token = web_upload_settings(settings)
-  if base_url.casefold() == normalize_base_url(DEFAULT_WEB_UPLOAD_URL).casefold():
-    return normalize_base_url(CARROT_WEB_UPLOAD_URL), token
-  return base_url, token
+  """Server for tmux diagnostics (disabled unless explicitly configured)."""
+  return web_upload_settings(settings)
 
 
 def api_url(base_url: str, *parts: str) -> str:
@@ -69,7 +61,7 @@ def tmux_web_target(
 ) -> tuple[str, dict[str, str]]:
   base_url, token = tmux_upload_settings(settings)
   token = str(session_token or token).strip()
-  if token:
+  if base_url and token:
     return api_url(base_url, "tmux", "upload"), {"Authorization": f"Bearer {token}"}
 
   direct_url = normalize_base_url(

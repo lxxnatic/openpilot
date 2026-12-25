@@ -1,7 +1,7 @@
 import asyncio
 import json
+import os
 import socket
-import ssl
 import time
 import urllib.error
 import urllib.request
@@ -25,17 +25,17 @@ def get_local_ip() -> str:
 
 
 def register_my_ip_sync(params: "Params") -> tuple[bool, str]:
-  """
-  기존 carrot_man.py의 register_my_ip()를 그대로 옮긴 버전 (동기)
-  """
+  """Optional IP heartbeat; disabled unless CARROT_HEARTBEAT_URL is configured."""
+  url = os.environ.get("CARROT_HEARTBEAT_URL", "").strip()
+  if not url:
+    return False, "heartbeat disabled"
   try:
-    token = "12345678"
+    token = os.environ.get("CARROT_HEARTBEAT_TOKEN", "").strip()
     local_ip = get_local_ip()
     version = params.get("Version")
     github_id = params.get("GithubUsername")
     port = 7000
     is_onroad = params.get_bool("IsOnroad")
-    url = "https://shind0.synology.me/carrot/api_heartbeat.php"
     timeout_s = 3.5
 
     payload = {
@@ -56,8 +56,7 @@ def register_my_ip_sync(params: "Params") -> tuple[bool, str]:
       method="POST",
     )
 
-    ctx = ssl._create_unverified_context()
-    with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
       body = resp.read().decode("utf-8", errors="replace")
       return (200 <= resp.status < 300), body
 
@@ -72,12 +71,12 @@ def register_my_ip_sync(params: "Params") -> tuple[bool, str]:
 
 
 async def heartbeat_loop(app: web.Application):
-  """
-  aiohttp startup에서 create_task로 돌릴 백그라운드 루프.
-  - 이벤트 루프 블로킹 방지 위해 to_thread 사용
-  """
+  """Optional background heartbeat loop; exits immediately unless CARROT_HEARTBEAT_URL is set."""
   if not HAS_PARAMS:
     app["hb_last"] = {"ok": False, "msg": "Params not available"}
+    return
+  if not os.environ.get("CARROT_HEARTBEAT_URL", "").strip():
+    app["hb_last"] = {"ok": False, "disabled": True, "msg": "heartbeat disabled", "ts": time.time()}
     return
 
   params = Params()

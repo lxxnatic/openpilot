@@ -172,11 +172,36 @@ assert C.effective_id() == 'flip-flop'
 
 
 def test_catalog_directory_resolves_in_this_source_layout():
-  assert C.DIRECTORY.is_dir() and (C.DIRECTORY / 'catalog.json').is_file()
-  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24',
-                                'mountain-dew', 'train-track', 'springbock', 'impala', 'warthog'}
-  for entry in C.catalog().values():
-    assert entry['egpu']['filename'] == 'big_driving_tinygrad.pkl'
+  assert C.DIRECTORY.is_dir() and (C.DIRECTORY / 'catalog.json').is_file() and (C.DIRECTORY / 'spt.json').is_file()
+  base = {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24',
+          'mountain-dew', 'train-track', 'springbock', 'impala', 'warthog'}
+  available = C.available()
+  assert base.issubset(available)
+  spt_keys = {k for k in available if k.startswith('spt-')}
+  assert len(spt_keys) == 33
+  assert set(available) == base | spt_keys
+  for key, entry in C.catalog().items():
+    if entry.get('egpu_only'):
+      assert entry['egpu']['filename'] == 'driving_tinygrad.pkl', key
+      assert entry['egpu']['url'].startswith('https://huggingface.co/datasets/sunnypilot/sunnypilot_models_v1/'), key
+    else:
+      assert entry['egpu']['filename'] == 'big_driving_tinygrad.pkl', key
+
+
+def test_spt_models_are_egpu_only_and_skip_jetson_delete_queue(store):
+  spt_key = next(k for k in C.available() if k.startswith('spt-'))
+  assert C.noo(spt_key) is False
+  status = library.status()
+  row = next(m for m in status['models'] if m['id'] == spt_key)
+  assert row['egpu_only'] is True
+  assert row['noo'] is False
+  assert row['jetson_sha256'] is None
+  assert row['jetson_bytes'] is None
+  target = library.paths(spt_key)[0]
+  target.write_bytes(b'spt')
+  library._remove_cache(spt_key)
+  assert not target.exists()
+  assert not (store / 'jetson-delete.json').exists()
 
 
 def test_added_comma_models_share_the_light_speed_2_contract():

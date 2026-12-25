@@ -21,7 +21,7 @@ function agnos_init {
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/system/hardware/tici/agnos.py"
     MANIFEST="$DIR/system/hardware/tici/agnos.json"
-    # AGNOS 19.8-carrot ships separate images for comma 3 (tici) and comma 3X/4.
+    # AGNOS 20.8 targets comma 3X/4; comma 3 (tici) stays on AGNOS 19.8-carrot.
     MODEL="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
     MODEL="${MODEL#comma }"
     if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
@@ -83,6 +83,13 @@ function ensure_python_package {
 }
 
 function bootstrap_runtime_dependencies {
+  # Camera widgets import DMA-BUF frames through EGL. AGNOS 20.8 ships a
+  # CPU-only raylib that imports successfully but has no EGL display.
+  if [[ -f /AGNOS && "$AGNOS_VERSION" == 20.8 ]]; then
+    ensure_python_package "importlib.metadata as md; assert md.version('comma-deps-raylib') == '6.0.0.1.post103'; import pyray; from raylib._backend import BACKEND_LINK_ARGS, COMMA; assert '-lEGL' in BACKEND_LINK_ARGS[COMMA]" \
+      "comma-deps-raylib==6.0.0.1.post103" 1 || return 1
+  fi
+
   # Only what this branch imports at runtime/build time and AGNOS 19 lacks.
   if ! ensure_python_package serial pyserial 1 || \
      ! ensure_python_package msgpack msgpack 1 || \

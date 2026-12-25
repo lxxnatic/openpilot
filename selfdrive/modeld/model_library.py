@@ -66,6 +66,8 @@ def _remove_cache(key, offroad=None):
       else:
         path.unlink(missing_ok=True)
     _SIZES.pop(key, None)
+    if C.catalog()[key].get('egpu_only'):
+      return
     queue = C.read_json(C.storage() / 'jetson-delete.json')
     keys = set(queue.get('models', [])) | {key}
     C.atomic_json(C.storage() / 'jetson-delete.json', {'models': sorted(keys)})
@@ -112,8 +114,10 @@ def status():
   queue = C.read_json(C.storage() / 'jetson-delete.json').get('models', [])
   rows = []
   for key, entry in C.available().items():
-    sha = C.model_spec(key)['sha256']
-    rows.append({'id': key, 'name': entry['name'], 'noo': C.noo(key),
+    only = bool(entry.get('egpu_only'))
+    sha = None if only else C.model_spec(key)['sha256']
+    rows.append({'id': key, 'name': entry['name'], 'noo': False if only else C.noo(key),
+                 'egpu_only': only,
                  'protected': key in protected, 'egpu_bytes': cached_bytes(key),
                  'download_bytes': entry['egpu']['size'], 'jetson_sha256': sha,
                  'jetson_bytes': host.get('models', {}).get(sha) if host_fresh else None,

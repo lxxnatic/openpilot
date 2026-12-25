@@ -333,13 +333,18 @@ def _normalize_kmap_url(value: Any) -> str:
 WIP_FR_UPLOAD_MIGRATED_KEY = "web_upload_wipfr_migrated"
 
 
+_LEGACY_FORK_UPLOAD_URLS = {
+  "https://op.wjcloud.kr",
+  "https://shind0.synology.me",
+  "https://upload.shind0.synology.me",
+  "https://hyuklee-server.tail815b6e.ts.net/carrot-upload",
+}
+
+
 def _normalize_web_upload_url(value: Any) -> str:
   try:
     url = normalize_base_url(value, DEFAULT_WEB_UPLOAD_URL)
-    # Migrate defaults used before the upload receiver moved to its dedicated
-    # HTTPS virtual host. The main shind0 host serves Carrot Web and returns an
-    # HTML 404 for upload API paths.
-    if url.casefold() in {"https://op.wjcloud.kr", "https://shind0.synology.me"}:
+    if url.casefold() in _LEGACY_FORK_UPLOAD_URLS:
       return DEFAULT_WEB_UPLOAD_URL
     return url
   except ValueError:
@@ -482,11 +487,9 @@ def sanitize_web_settings(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     else:
       value = field.default
     settings[field.key] = _normalize_content_id(value) if field.key in _DRIVE_LAYOUT_CONTENT_KEYS else field.coerce(value)
-  # WIP-FR, once per device: the Carrot server's own default saved by earlier versions moves to this
-  # branch's receiver. The marker then keeps a Carrot address the owner enters later.
+  # Legacy fork upload URLs are cleared in _normalize_web_upload_url above;
+  # keep the migration flag populated for settings schema compatibility.
   if not settings[WIP_FR_UPLOAD_MIGRATED_KEY]:
-    if settings["web_upload_url"].casefold() == CARROT_WEB_UPLOAD_URL.casefold():
-      settings["web_upload_url"] = DEFAULT_WEB_UPLOAD_URL
     settings[WIP_FR_UPLOAD_MIGRATED_KEY] = True
   catalog = load_drive_content_catalog()
   for orientation in ("horizontal", "vertical"):

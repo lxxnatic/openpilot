@@ -805,51 +805,56 @@ def test_dashcam_web_upload_honors_cancellation_before_network(tmp_path: Path, m
   assert FakeSession.instances == []
 
 
-def test_wip_fr_default_upload_server_is_the_branch_receiver(monkeypatch):
+def test_default_upload_server_is_disabled(monkeypatch):
   clear_upload_env(monkeypatch)
-  assert web_upload.DEFAULT_WEB_UPLOAD_URL == "https://hyuklee-server.tail815b6e.ts.net/carrot-upload"
-  assert web_upload.web_upload_settings({}) == (web_upload.DEFAULT_WEB_UPLOAD_URL, "")
-  assert web_upload.api_url(web_upload.DEFAULT_WEB_UPLOAD_URL, "session") == \
-    "https://hyuklee-server.tail815b6e.ts.net/carrot-upload/api/v1/session"
-  assert web_settings.sanitize_web_settings({})["web_upload_url"] == web_upload.DEFAULT_WEB_UPLOAD_URL
-  # A deliberately chosen other server is kept.
+  assert web_upload.DEFAULT_WEB_UPLOAD_URL == ""
+  assert web_upload.CARROT_WEB_UPLOAD_URL == ""
+  assert web_upload.DEFAULT_TMUX_WEB_UPLOAD_URL == ""
+  assert web_upload.web_upload_settings({}) == ("", "")
+  assert web_settings.sanitize_web_settings({})["web_upload_url"] == ""
+  # A deliberately chosen custom server is kept.
   assert web_settings.sanitize_web_settings({"web_upload_url": "http://192.0.2.10:8771"})["web_upload_url"] == \
     "http://192.0.2.10:8771"
 
 
-def test_wip_fr_migration_runs_once_then_keeps_an_entered_carrot_address():
-  carrot = web_upload.CARROT_WEB_UPLOAD_URL
+def test_legacy_fork_urls_are_cleared_while_custom_address_is_kept():
   key = web_settings.WIP_FR_UPLOAD_MIGRATED_KEY
-  migrated = web_settings.sanitize_web_settings({"web_upload_url": carrot})   # saved by an earlier version
-  assert migrated["web_upload_url"] == web_upload.DEFAULT_WEB_UPLOAD_URL
-  assert migrated[key] is True
-  # After the migration was stored, an owner who enters the Carrot server keeps it.
-  kept = web_settings.sanitize_web_settings({**migrated, "web_upload_url": carrot})
-  assert kept["web_upload_url"] == carrot
+  for legacy in (
+    "https://op.wjcloud.kr",
+    "https://shind0.synology.me",
+    "https://upload.shind0.synology.me",
+    "https://hyuklee-server.tail815b6e.ts.net/carrot-upload",
+  ):
+    migrated = web_settings.sanitize_web_settings({"web_upload_url": legacy})
+    assert migrated["web_upload_url"] == ""
+    assert migrated[key] is True
+  custom = "https://upload.example"
+  kept = web_settings.sanitize_web_settings({key: True, "web_upload_url": custom})
+  assert kept["web_upload_url"] == custom
   assert web_settings.sanitize_web_settings({})[key] is True
   assert key not in {entry["key"] for entry in web_settings.web_settings_client_spec()}
 
 
-def test_wip_fr_migration_through_the_settings_file(monkeypatch, tmp_path):
+def test_legacy_fork_url_migration_through_the_settings_file(monkeypatch, tmp_path):
   path = tmp_path / "web_settings.json"
-  path.write_text(json.dumps({"web_upload_url": web_upload.CARROT_WEB_UPLOAD_URL}), encoding="utf-8")
+  path.write_text(json.dumps({"web_upload_url": "https://upload.shind0.synology.me"}), encoding="utf-8")
   monkeypatch.setattr(web_settings, "CARROT_WEB_SETTINGS_PATH", str(path))
-  assert web_settings.read_web_settings()["web_upload_url"] == web_upload.DEFAULT_WEB_UPLOAD_URL
-  web_settings.update_web_settings({"web_upload_url": web_upload.CARROT_WEB_UPLOAD_URL})   # owner's choice
-  assert web_settings.read_web_settings()["web_upload_url"] == web_upload.CARROT_WEB_UPLOAD_URL
+  assert web_settings.read_web_settings()["web_upload_url"] == ""
+  web_settings.update_web_settings({"web_upload_url": "https://upload.example"})
+  assert web_settings.read_web_settings()["web_upload_url"] == "https://upload.example"
 
 
-def test_tmux_diagnostics_keep_going_to_carrot_while_dashcam_goes_to_the_receiver(monkeypatch):
+def test_tmux_diagnostics_are_disabled_by_default(monkeypatch):
   clear_upload_env(monkeypatch)
-  assert web_upload.tmux_upload_settings({}) == (web_upload.CARROT_WEB_UPLOAD_URL, "")
-  url, headers = web_upload.tmux_web_target({}, "session")
-  assert url == f"{web_upload.CARROT_WEB_UPLOAD_URL}/api/v1/tmux/upload"
+  assert web_upload.tmux_upload_settings({}) == ("", "")
+  assert web_upload.tmux_web_target({}, "session") == ("", {})
+  assert web_upload.carrot_logs_web_target() == ("", {})
   assert web_upload.tmux_upload_settings({"web_upload_url": "https://upload.example"})[0] == "https://upload.example"
 
 
 def test_first_choice_on_a_device_without_settings_is_kept(monkeypatch, tmp_path):
   path = tmp_path / "web_settings.json"          # never written
   monkeypatch.setattr(web_settings, "CARROT_WEB_SETTINGS_PATH", str(path))
-  assert web_settings.read_web_settings()["web_upload_url"] == web_upload.DEFAULT_WEB_UPLOAD_URL
-  web_settings.update_web_settings({"web_upload_url": web_upload.CARROT_WEB_UPLOAD_URL})
-  assert web_settings.read_web_settings()["web_upload_url"] == web_upload.CARROT_WEB_UPLOAD_URL
+  assert web_settings.read_web_settings()["web_upload_url"] == ""
+  web_settings.update_web_settings({"web_upload_url": "https://upload.example"})
+  assert web_settings.read_web_settings()["web_upload_url"] == "https://upload.example"

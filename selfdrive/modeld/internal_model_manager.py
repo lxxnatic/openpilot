@@ -250,19 +250,53 @@ class Manager:
     def phase(name: str, _manifest) -> None:
       self.status(model, token, name, downloaded_bytes=manifest.size, total_bytes=manifest.size)
 
+    def try_download(target_manifest: BigModelManifest) -> Path:
+      return _download_model(target_manifest, im.model_dir(model), progress_callback=progress, phase_callback=phase)
+
+    def fallback_hrefs() -> list[str]:
+      vendor = str(MODELD_DIR.parents[1] / "third_party" / "jetlink")
+      if vendor not in sys.path:
+        sys.path.insert(0, vendor)
+      try:
+        from jetlink.registry.lfs import LFS_ENDPOINTS, Pointer, lfs_hrefs
+        return [href for _ep, href in lfs_hrefs(LFS_ENDPOINTS, Pointer(model.sha256, model.size)) if href != manifest.url]
+      except Exception:
+        return []
+
+    def classify_error(e: Exception) -> StepError:
+      if isinstance(e, OSError):
+        text = str(e)
+        if "sha256 mismatch" in text or "size mismatch" in text:
+          return StepError("sha", text)
+        if getattr(e, "errno", None) == 28 or "not enough free space" in text:
+          return StepError("storage", text)
+        return StepError("network", text)
+      return StepError("network", str(e))
+
     try:
-      path = _download_model(manifest, im.model_dir(model), progress_callback=progress, phase_callback=phase)
+      path = try_download(manifest)
     except (Stop, StepError, Superseded):
       raise
-    except OSError as e:
-      text = str(e)
-      if "sha256 mismatch" in text or "size mismatch" in text:
-        raise StepError("sha", text) from e
-      if getattr(e, "errno", None) == 28 or "not enough free space" in text:
-        raise StepError("storage", text) from e
-      raise StepError("network", text) from e
-    except Exception as e:
-      raise StepError("network", str(e)) from e
+    except Exception as first_error:
+      step_err = classify_error(first_error)
+      if step_err.code != "network":
+        raise step_err from first_error
+      path = None
+      last_error: Exception = first_error
+      for href in fallback_hrefs():
+        try:
+          alt = BigModelManifest(model_id=model.id, filename=im.ONNX_NAME, size=model.size, sha256=model.sha256, url=href)
+          path = try_download(alt)
+          break
+        except (Stop, StepError, Superseded):
+          raise
+        except Exception as exc:
+          alt_err = classify_error(exc)
+          if alt_err.code != "network":
+            raise alt_err from exc
+          last_error = exc
+      if path is None:
+        raise classify_error(last_error) from last_error
     os.replace(path, target)
     return target
 
