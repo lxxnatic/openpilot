@@ -50,14 +50,10 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.longDisengaged: ("tici_disengaged.wav", None, MAX_VOLUME),
   AudibleAlert.trafficSignGreen: ("traffic_sign_green.wav", None, MAX_VOLUME),
   AudibleAlert.trafficSignChanged: ("traffic_sign_changed.wav", None, MAX_VOLUME),
-  AudibleAlert.trafficError: ("audio_traffic_error.wav", None, MAX_VOLUME),
   AudibleAlert.bsdWarning: ("audio_car_watchout.wav", None, MAX_VOLUME),
   AudibleAlert.laneChange: ("audio_lane_change.wav", None, MAX_VOLUME),
   AudibleAlert.stopStop: ("audio_stopstop.wav", None, MAX_VOLUME),
   AudibleAlert.stopping: ("audio_stopping.wav", None, MAX_VOLUME),
-  AudibleAlert.autoHold: ("audio_auto_hold.wav", None, MAX_VOLUME),
-  AudibleAlert.engage2: ("audio_engage.wav", None, MAX_VOLUME),
-  AudibleAlert.disengage2:  ("audio_disengage.wav", None, MAX_VOLUME),
   AudibleAlert.speedDown:  ("audio_speed_down.wav", None, MAX_VOLUME),
   AudibleAlert.audioTurn: ("audio_turn.wav", None, MAX_VOLUME),
   AudibleAlert.reverseGear: ("reverse_gear.wav", 1, float(Params().get_int("SoundVolumeAdjustEngage"))/100.),
@@ -194,6 +190,8 @@ class Soundd:
     data_out[:frames, 0] = self.get_sound_data(frames)
 
   def update_alert(self, new_alert):
+    if new_alert != AudibleAlert.none and new_alert not in self.loaded_sounds:
+      new_alert = AudibleAlert.none
     current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame > len(self.loaded_sounds[self.current_alert])
     if self.current_alert != new_alert and (new_alert != AudibleAlert.none or current_alert_played_once):
       self.current_alert = new_alert

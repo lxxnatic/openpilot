@@ -90,6 +90,36 @@
       "pitchOffset": 0,
       "gain": 1,
       "replaceVoice": true
+    },
+    "audio_stopstop": {
+      "file": "audio_stopstop.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 0.65
+    },
+    "audio_stopping": {
+      "file": "audio_stopping.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "audio_lane_change": {
+      "file": "audio_lane_change.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "audio_turn": {
+      "file": "audio_turn.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
+    },
+    "audio_car_watchout": {
+      "file": "audio_car_watchout.wav",
+      "theme": "nebula_sonar",
+      "pitchOffset": 0,
+      "gain": 1
     }
   }
 }
