@@ -25,7 +25,7 @@ MAX_NOTES_BYTES = 512 * 1024
 MAX_TEXT = 600
 # One record per commit: hash, subject and the Ko trailer, then the changed files (--name-only).
 LOG_FORMAT = "%x1e%H%x1f%s%x1f%(trailers:key=Ko,valueonly,separator=%x20)"
-_HASH = re.compile(r"^[0-9a-f]{7,40}$")
+_HASH = re.compile(r"^[0-9a-f]{7,64}$")
 
 GitRunner = Callable[[list[str]], Awaitable[tuple[int, str]]]
 

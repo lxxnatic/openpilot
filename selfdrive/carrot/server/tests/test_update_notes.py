@@ -86,6 +86,24 @@ def test_log_records_with_trailers_and_files():
   ]
 
 
+def test_sha256_hashes_are_accepted():
+  h1, h2 = "a" * 64, "b" * 64
+  text = (f"\x1e{h1}\x1fSHA-256 first\x1f\n\nfile/a.py\n"
+          f"\x1e{h2}\x1fSHA-256 second\x1f\n\nfile/b.py")
+  commits = parse_log(text)
+  assert commits == [
+    {"hash": h1, "subject": "SHA-256 first", "ko": "", "files": ["file/a.py"]},
+    {"hash": h2, "subject": "SHA-256 second", "ko": "", "files": ["file/b.py"]},
+  ]
+  notes = parse_notes(json.dumps({"version": 1, "notes": [
+    {"commits": [h1], "ko": "SHA-256 노트", "en": "SHA-256 note"},
+  ]}))
+  assert notes == [{"commits": [h1], "ko": "SHA-256 노트", "en": "SHA-256 note"}]
+  result = build_notes(commits, notes, behind=2)
+  assert result["items"] == [{"ko": "SHA-256 노트", "en": "SHA-256 note", "commits": 1}]
+  assert result["undescribed"] == [{"hash": h2[:8], "subject": "SHA-256 second"}]
+
+
 def _git(cwd, *args):
   return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
