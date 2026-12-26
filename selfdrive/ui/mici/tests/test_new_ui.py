@@ -143,7 +143,7 @@ def test_lateral_only_keeps_torque_and_yields_wheel_to_wayon_bsm(scene, blindspo
   s.cs.leftBlindspot = blindspot
   s.renderer.draw(s.rect, s.hud)
   color = next(call for call in s.calls if call[0] == 'draw_texture_pro')[-1]
-  assert color.r == 0 and color.g == 255
+  assert (color.r, color.g, color.b) == (138, 218, 255)
   assert (color.a > 0) == (not blindspot)
   assert s.renderer._torque_bar.lateral_active
   assert bool(bsm_icons(s)) == blindspot
@@ -163,37 +163,24 @@ def test_lane_change_alert_keeps_turn_intent_below_alert(scene):
   assert not texts(s)
 
 
-def test_real_hud_dispatch_reuses_one_wayon_instance_and_restores_legacy(scene, monkeypatch):
+def test_real_hud_dispatch_always_renders_lxxnatic_hud_for_modes_0_and_1(scene):
   s = scene
   tree = ast.parse((ONROAD / 'hud_renderer.py').read_text())
   klass = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'HudRenderer')
   method = next(node for node in klass.body if isinstance(node, ast.FunctionDef) and node.name == '_render')
   namespace = {'rl': s.module.rl, 'ui_state': s.ui}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(ONROAD / 'hud_renderer.py'), 'exec'), namespace)
-  allocations, draws = [], []
-  def create():
-    allocations.append(True)
-    return s.renderer
-  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.ui.mici.onroad.wayon_hud', NS(WayonHud=create))
+  draws = []
   h = s.hud
-  h._new_ui_active, h._wayon_hud = False, None
-  h._draw_set_speed = lambda rect: draws.append('legacy')
+  h._draw_set_speed = lambda rect: draws.append('main')
   h._draw_steering_wheel = lambda rect: draws.append('wheel')
   h.draw_egpu_status = lambda rect: draws.append('egpu')
-  h._draw_traffic_light_info = lambda *args: draws.append('traffic')
-  for _ in range(20):
-    s.ui.new_ui = True
-    namespace['_render'](h, s.rect)
-    assert draws[-2:] == ['traffic', 'egpu']
+  for layout in (1, 2):
+    draws.clear()
     s.ui.new_ui = False
+    s.ui.lxxnatic_ui_layout = layout
     namespace['_render'](h, s.rect)
-    assert draws[-3:] == ['legacy', 'wheel', 'egpu']
-  assert len(allocations) == 1
-  h._can_draw_top_icons = False        # an alert owns the top: no traffic countdown or eGPU badge under it
-  draws.clear()
-  s.ui.new_ui = True
-  namespace['_render'](h, s.rect)
-  assert draws == []
+    assert draws == ['main', 'wheel', 'egpu']
 
 
 def test_new_ui_is_display_only_and_existing_overlay_owners_remain():

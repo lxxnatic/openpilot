@@ -1,8 +1,8 @@
-"""LXXNATIC comma 4 (536x240) default onroad HUD (NewUi 0).
+"""LXXNATIC comma 4 (536x240) onroad HUD (NewUi 0 and 1).
 
-Supports two selectable layouts via LxxnaticUiLayout (no reboot required):
-- 1: Compact layout (bottom-right 29px wheel, bottom-center VTURN, bottom-left HOLD)
-- 2: Bold readable layout (default; large left column, bottom-left 55px wheel, bottom-center HOLD, bottom-right VTURN)
+Selected via NewUi (no reboot required):
+- 0: Compact layout (bottom-right 29px wheel, bottom-center VTURN, bottom-left HOLD)
+- 1: Bold readable layout (large left column, bottom-left 55px wheel, bottom-center HOLD, bottom-right VTURN)
 
 Display-only presentation layer following the finalized studio specifications:
 Asta Sans typography, full-width 536x240 layout, monochrome white + sky-blue (#8ADAFF)
@@ -308,7 +308,7 @@ def get_asta_fonts() -> AstaFontCache:
 
 
 class LxxnaticHud:
-  """Renderer for LXXNATIC comma 4 (536x240) driving HUD layouts 1 (compact) and 2 (bold default)."""
+  """Renderer for LXXNATIC comma 4 (536x240) driving HUD: NewUi 0 = compact (1), NewUi 1 = bold readable (2)."""
 
   def __init__(self) -> None:
     fps = getattr(gui_app, "target_fps", 20) or 20
@@ -317,8 +317,8 @@ class LxxnaticHud:
 
   @staticmethod
   def _layout() -> LxxnaticLayoutSpec:
-    layout_id = getattr(ui_state, "lxxnatic_ui_layout", 2)
-    return LXXNATIC_LAYOUTS.get(layout_id, LXXNATIC_LAYOUT_2)
+    layout_id = getattr(ui_state, "lxxnatic_ui_layout", 1)
+    return LXXNATIC_LAYOUTS.get(layout_id, LXXNATIC_LAYOUT_1)
 
   def _get_wheel_texture(self, critical: bool, fallback):
     attr = "_wheel_critical_tex" if critical else "_wheel_tex"

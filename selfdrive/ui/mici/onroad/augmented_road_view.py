@@ -205,15 +205,14 @@ class AugmentedRoadView(CameraView):
     # Update calibration before rendering
     self._update_calibration()
 
-    # NewUi 1-3 use the whole display, without the right status rail (as WIP-FR). While onroad, 2 (clock) and
-    # 3 (robot face) replace the camera, model, HUD and driver monitoring icon; alerts still draw on top (the robot
-    # face keeps only critical ones), and so do the eGPU and Jetson badges.
-    new_ui = getattr(ui_state, "new_ui", False)
+    # NewUi 0/1 render the LXXNATIC HUD (layouts 1/2) on the full 536x240 display. While onroad, 2 (clock) and
+    # 3/4 (robot face / robot_LXXNA) replace the camera, model, HUD and driver monitoring icon; alerts still draw on
+    # top (the robot face keeps only critical ones), and so do the eGPU and Jetson badges.
     robot_ui = ui_state.started and getattr(ui_state, "robot_ui", False)
     clock_ui = ui_state.started and getattr(ui_state, "clock_ui", False)
     face_ui = robot_ui or clock_ui
 
-    # Create full-width inner content area (NewUi 0 LXXNATIC and NewUi 1-3 all use full 536x240 width)
+    # Create full-width inner content area (all NewUi modes 0-4 use full 536x240 width)
     self._content_rect = rl.Rectangle(
       self.rect.x,
       self.rect.y,
@@ -252,11 +251,8 @@ class AugmentedRoadView(CameraView):
 
     alert_to_render, not_animating_out = self._alert_renderer.will_render()
 
-    # DMoji is disabled in default LXXNATIC UI (NewUi 0, dmStatus.visible=false) and NewUi 2/3 faces;
-    # keep it for NewUi 1 (Wayon) when onroad, engaged or AlwaysOnDM, and no alert occupies the top.
-    should_draw_dmoji = (new_ui and not face_ui and not self._hud_renderer.drawing_top_icons() and ui_state.is_onroad() and
-                         (ui_state.status != UIStatus.DISENGAGED or ui_state.always_on_dm) and
-                         alert_to_render is None)
+    # DMoji is disabled across LXXNATIC UI (NewUi 0/1) and face modes (NewUi 2/3/4).
+    should_draw_dmoji = False
     self._driver_state_renderer.set_should_draw(should_draw_dmoji)
     self._driver_state_renderer.set_position(self._rect.x + 16, self._rect.y + 10)
     self._driver_state_renderer.render()

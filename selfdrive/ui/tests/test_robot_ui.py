@@ -1,6 +1,6 @@
-"""NewUi 0-3 on the comma 4 onroad screen: setting, layout, alerts and the eGPU / Jetson badges.
+"""NewUi 0-4 on the comma 4 onroad screen: setting, layout, alerts and the eGPU / Jetson badges.
 
-0 = Carrot UI, 1 = Wayon/sunnypilot style, 2 = clock face, 3 = robot face (numbered as on WIP-FR)."""
+0 = LXXNATIC UI 1 (compact), 1 = LXXNATIC UI 2 (bold), 2 = clock face, 3 = robot face, 4 = robot_LXXNA (Ice Sky)."""
 import importlib.util
 import sys
 from pathlib import Path
@@ -39,18 +39,18 @@ def test_new_ui_mode_takes_only_the_integers_0_to_4(ui, stored, mode):
 
 
 @pytest.mark.parametrize(('mode', 'flags'), [
-  (0, (False, False, False, False)),
-  (1, (True, False, False, False)),
-  (2, (True, True, False, False)),
-  (3, (True, False, True, False)),
-  (4, (True, False, True, True)),
+  (0, (False, False, False, False, 1)),
+  (1, (False, False, False, False, 2)),
+  (2, (True, True, False, False, 1)),
+  (3, (True, False, True, False, 1)),
+  (4, (True, False, True, True, 1)),
 ])
 def test_each_mode_sets_its_layout_flags(ui, monkeypatch, mode, flags):
   state = ui.state.ui_state
   state.params = NS(get_int=lambda key: mode)
   state._new_ui_update_time = float('-inf')
   state._update_new_ui()
-  assert (state.new_ui, state.clock_ui, state.robot_ui, state.robot_lxxna_ui) == flags and state.new_ui_mode == mode
+  assert (state.new_ui, state.clock_ui, state.robot_ui, state.robot_lxxna_ui, state.lxxnatic_ui_layout) == flags and state.new_ui_mode == mode
 
 
 def test_setting_is_read_twice_a_second_and_never_raises(ui, monkeypatch):
@@ -71,15 +71,20 @@ def test_setting_is_read_twice_a_second_and_never_raises(ui, monkeypatch):
   monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.6)
   state._update_new_ui()
   assert state.clock_ui and state.new_ui and not state.robot_ui and not state.robot_lxxna_ui     # another face without a reboot
-  value['NewUi'] = 0
+  value['NewUi'] = 1
   monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.2)
   state._update_new_ui()
-  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui)    # back to the default UI
-  state.robot_ui = state.robot_lxxna_ui = state.clock_ui = state.new_ui = True
-  state.params = NS(get_int=Mock(side_effect=OSError()))
+  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 1 and state.lxxnatic_ui_layout == 2
+  value['NewUi'] = 0
   monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.8)
   state._update_new_ui()
-  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 0
+  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 0 and state.lxxnatic_ui_layout == 1
+  state.robot_ui = state.robot_lxxna_ui = state.clock_ui = state.new_ui = True
+  state.lxxnatic_ui_layout = 2
+  state.params = NS(get_int=Mock(side_effect=OSError()))
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 103.4)
+  state._update_new_ui()
+  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 0 and state.lxxnatic_ui_layout == 1
 
 
 @pytest.mark.parametrize('mode', ['robot', 'clock', 'wayon', 'carrot'])
@@ -177,12 +182,13 @@ def road_view(ui, monkeypatch):
   state.started, state.status, state.always_on_dm = True, ui.state.UIStatus.ENGAGED, False
 
   def set_mode(mode):
-    state.new_ui, state.clock_ui, state.robot_ui = mode >= 1, mode == 2, mode == 3
+    state.new_ui, state.clock_ui, state.robot_ui = mode >= 2, mode == 2, mode in (3, 4)
+    state.lxxnatic_ui_layout = 2 if mode == 1 else 1
   return NS(view=view, calls=calls, state=state, side=module.SIDE_PANEL_WIDTH, set_mode=set_mode, alert=alert,
             hud=view._hud_renderer)
 
 
-@pytest.mark.parametrize(('mode', 'face'), [(3, 'robot'), (2, 'clock')])
+@pytest.mark.parametrize(('mode', 'face'), [(3, 'robot'), (4, 'robot'), (2, 'clock')])
 def test_a_face_replaces_camera_model_hud_and_dm_on_the_full_width(road_view, mode, face):
   road_view.set_mode(mode)
   road_view.view._render(None)
@@ -192,15 +198,16 @@ def test_a_face_replaces_camera_model_hud_and_dm_on_the_full_width(road_view, mo
   assert calls['dm'] is False
 
 
-def test_wayon_keeps_camera_model_and_hud_on_the_full_width_without_the_right_rail(road_view):
+def test_lxxnatic_ui_2_keeps_camera_model_and_hud_on_the_full_width_without_dm(road_view):
   road_view.set_mode(1)
   road_view.view._render(None)
   calls = dict(road_view.calls)
   assert calls['camera'] == calls['model'] == calls['hud'] == calls['fade'] == calls['alert'] == calls['jetson'] == 536
-  assert not {'robot', 'clock', 'egpu', 'ball', 'traffic'} & calls.keys()   # the HUD draws eGPU itself in NewUi 1
-  assert calls['dm'] is True
+  assert not {'robot', 'clock', 'egpu', 'ball', 'traffic'} & calls.keys()
+  assert calls['dm'] is False
+  assert road_view.state.lxxnatic_ui_layout == 2
   road_view.calls.clear()
-  road_view.alert[0] = NS(visual_alert=None)                 # an alert takes the top: the DM icon steps aside
+  road_view.alert[0] = NS(visual_alert=None)
   road_view.view._render(None)
   assert dict(road_view.calls)['dm'] is False
 
@@ -212,84 +219,55 @@ def test_carrot_ui_is_unchanged_and_offroad_shows_no_face(road_view):
   assert calls['camera'] == calls['model'] == calls['hud'] == calls['fade'] == 536
   assert not {'robot', 'clock', 'egpu', 'ball', 'traffic'} & calls.keys()
   assert calls['dm'] is False
+  assert road_view.state.lxxnatic_ui_layout == 1
   road_view.calls.clear()
   road_view.alert[0] = NS(visual_alert=None)
   road_view.view._render(None)
   assert dict(road_view.calls)['dm'] is False
   road_view.alert[0] = None
-  for mode in (2, 3):
+  for mode in (2, 3, 4):
     road_view.calls.clear()
     road_view.set_mode(mode)
-    road_view.state.started = False                          # offroad: no face, the NewUi full-width camera page
+    road_view.state.started = False                          # offroad: no face, the full-width camera page
     road_view.view._render(None)
     calls = dict(road_view.calls)
     assert 'robot' not in calls and 'clock' not in calls and calls['camera'] == 536 and 'ball' not in calls
     road_view.state.started = True
 
 
-@pytest.mark.parametrize('egpu', [None, ('eGPU', 'active')])
-def test_wayon_puts_the_jetson_badge_top_right_under_egpu_and_clears_it_for_alerts(ui, monkeypatch, egpu):
+def test_jetson_badge_routes_face_modes_bottom_right_and_lxxnatic_modes_to_ext_detail(ui, monkeypatch):
   import pyray as rl
   from openpilot.selfdrive.ui.tests.test_egpu_badge import hud
   renderer, calls = hud(ui, 'compact', monkeypatch)
   state = ui.state.ui_state
-  state.new_ui, state.clock_ui, state.robot_ui = True, False, False
-  state.egpu_badge = egpu
   state.jetlink_badge, state.jetlink_detail = ('jetSON READY', 'ready'), ''
-  renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
-  ((status, bounds, _),) = calls
-  assert status == ('jetSON READY', 'ready') and bounds.x + bounds.width == 536 - 26
-  assert bounds.y == (52 if egpu else 24)                    # under the eGPU badge (y 12-46) when it is there
-  calls.clear()
-  renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240), NS(status=0, size=0))
-  assert calls == []
-  for face in ('clock_ui', 'robot_ui'):                      # 2 and 3 keep the bottom-right place
+  ext_calls = []
+  renderer._lxxnatic = lambda: NS(draw_ext_detail=lambda rect, alert: ext_calls.append((rect.width, alert)))
+  for mode in (0, 1):
+    state.new_ui, state.clock_ui, state.robot_ui = False, False, False
+    state.lxxnatic_ui_layout = 2 if mode == 1 else 1
+    renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
+    assert calls == []
+  assert ext_calls == [(536, None), (536, None)]
+  for face in ('clock_ui', 'robot_ui'):                      # modes 2, 3, 4 keep the bottom-right place
     calls.clear()
-    setattr(state, face, True)
+    state.new_ui, state.clock_ui, state.robot_ui = True, face == 'clock_ui', face == 'robot_ui'
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
     assert calls[0][1].y >= 240 - 110
-    setattr(state, face, False)
 
 
-@pytest.mark.parametrize(('stored', 'expected'), [(1, 1), (2, 2), (0, 2), (3, 2), (-1, 2),
-                                                  (None, 2), (True, 2), (False, 2), ('2', 2), (1.0, 2)])
-def test_lxxnatic_ui_layout_takes_only_1_or_2(ui, stored, expected):
-  assert ui.state.lxxnatic_ui_layout(stored) == expected
-
-
-def test_lxxnatic_ui_layout_polls_switches_and_falls_back_to_file(ui, monkeypatch, tmp_path):
-  state = ui.state.ui_state
-  reads = []
-  value = {'LxxnaticUiLayout': 1}
-  state.params = NS(get_int=lambda key: reads.append(key) or value[key], get_param_path=lambda: str(tmp_path))
-  state._lxxnatic_ui_update_time = float('-inf')
-  for now in (100., 100.3, 100.6):
-    monkeypatch.setattr(ui.state.time, 'monotonic', lambda now=now: now)
-    state._update_lxxnatic_ui_layout()
-  assert reads == ['LxxnaticUiLayout', 'LxxnaticUiLayout'] and state.lxxnatic_ui_layout == 1
-  value['LxxnaticUiLayout'] = 2
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.2)
-  state._update_lxxnatic_ui_layout()
-  assert state.lxxnatic_ui_layout == 2
-  (tmp_path / 'LxxnaticUiLayout').write_text('1\n', encoding='utf-8')
-  state.params = NS(get_int=Mock(side_effect=KeyError('UnknownKeyName')), get_param_path=lambda: str(tmp_path))
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.8)
-  state._update_lxxnatic_ui_layout()
-  assert state.lxxnatic_ui_layout == 1
-  state.params = NS(get_int=Mock(side_effect=OSError()), get_param_path=lambda: str(tmp_path / 'missing'))
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.4)
-  state._update_lxxnatic_ui_layout()
-  assert state.lxxnatic_ui_layout == 2
-
-
-def test_lxxnatic_ui_layout_is_registered_in_params_and_carrot_settings():
+def test_new_ui_0_to_4_is_registered_and_lxxnatic_ui_layout_removed():
   import json
   keys = (ROOT / 'common' / 'params_keys.h').read_text()
-  assert '{"LxxnaticUiLayout", {PERSISTENT, INT, "2"}},' in keys
-  catalog = json.loads((ROOT / 'selfdrive' / 'carrot_settings.json').read_text())
-  entry = next(p for p in catalog['params'] if p['name'] == 'LxxnaticUiLayout')
-  assert (entry['min'], entry['max'], entry['default']) == (1, 2, 2)
+  assert '{"NewUi", {PERSISTENT, INT, "0"}},' in keys
+  assert 'LxxnaticUiLayout' not in keys
+  raw_settings = (ROOT / 'selfdrive' / 'carrot_settings.json').read_text()
+  assert 'LxxnaticUiLayout' not in raw_settings
+  catalog = json.loads(raw_settings)
+  entry = next(p for p in catalog['params'] if p['name'] == 'NewUi')
+  assert (entry['min'], entry['max'], entry['default']) == (0, 4, 0)
   disp_screen = next(
     s for c in catalog['menu'] for s in c.get('groups', []) if s.get('id') == 'DISP_SCREEN'
   )
-  assert 'LxxnaticUiLayout' in disp_screen['params']
+  assert 'NewUi' in disp_screen['params']
+  assert 'LxxnaticUiLayout' not in disp_screen['params']
