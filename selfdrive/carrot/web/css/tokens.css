@@ -103,10 +103,10 @@
   --toast-shadow: 0 16px 42px rgba(0, 0, 0, 0.55);
   --toast-icon-size: 24px;
   --toast-icon-fg: #0c0f14;
-  --toast-icon-default: #6ea8ff;             /* same as info */
-  --toast-icon-info: #6ea8ff;
+  --toast-icon-default: #8adaff;             /* same as info */
+  --toast-icon-info: #8adaff;
   --toast-icon-success: #3fef7d;
-  --toast-icon-warn: #ffb06d;                /* reference --orange */
+  --toast-icon-warn: #fcff4d;                /* star yellow */
   --toast-icon-error: #ff6b6b;               /* reference --error */
 
 }

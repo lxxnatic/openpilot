@@ -1279,7 +1279,7 @@ window.CarrotReplayInsights = window.CarrotReplayInsights || (() => {
   function eventColor(category) {
     const property = CATEGORY_COLOR_VAR[category] || "--carrot-replay-insights-event";
     const resolved = window.getComputedStyle?.(railEl).getPropertyValue(property).trim();
-    return resolved || "#ffad66";
+    return resolved || "#8adaff";
   }
 
   function strokeEventTick(context, x, height, color, options = {}) {
@@ -1737,7 +1737,7 @@ window.CarrotReplayInsights = window.CarrotReplayInsights || (() => {
       canvasToken("--md-info", "#56a8ff"),
       canvasToken("--md-success", "#53c98b"),
       canvasToken("--md-warning", "#f4b942"),
-      canvasToken("--md-primary", "#ff9d45"),
+      canvasToken("--md-primary", "#8adaff"),
     ];
     const boundary = canvasToken("--md-outline-variant", "rgba(255,255,255,.16)");
     const colorByValue = new Map();

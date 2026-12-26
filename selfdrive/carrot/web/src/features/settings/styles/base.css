@@ -12,9 +12,9 @@
    Declared on :root rather than .page--setting because the training guide
    modal renders outside the settings page subtree. */
 :root {
-  --setting-fab-accent: #ffab66;
-  --setting-fab-accent-pressed: #ff9c4a;
-  --setting-on-fab-accent: #111;
+  --setting-fab-accent: #8adaff;
+  --setting-fab-accent-pressed: #5cc9ff;
+  --setting-on-fab-accent: #062030;
   --setting-restored-ink: #a9e8b2;
   --setting-info-ink: #bae6fd;
 

@@ -32,20 +32,25 @@ def load(monkeypatch, name):
   return module
 
 
-@pytest.mark.parametrize(('stored', 'mode'), [(0, 0), (1, 1), (2, 2), (3, 3), (4, 0), (-1, 0), (None, 0), (True, 0),
+@pytest.mark.parametrize(('stored', 'mode'), [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 0), (-1, 0), (None, 0), (True, 0),
                                               (False, 0), ('2', 0), (2.0, 0)])
-def test_new_ui_mode_takes_only_the_integers_0_to_3(ui, stored, mode):
+def test_new_ui_mode_takes_only_the_integers_0_to_4(ui, stored, mode):
   assert ui.state.new_ui_mode(stored) == mode
 
 
-@pytest.mark.parametrize(('mode', 'flags'), [(0, (False, False, False)), (1, (True, False, False)),
-                                             (2, (True, True, False)), (3, (True, False, True))])
+@pytest.mark.parametrize(('mode', 'flags'), [
+  (0, (False, False, False, False)),
+  (1, (True, False, False, False)),
+  (2, (True, True, False, False)),
+  (3, (True, False, True, False)),
+  (4, (True, False, True, True)),
+])
 def test_each_mode_sets_its_layout_flags(ui, monkeypatch, mode, flags):
   state = ui.state.ui_state
   state.params = NS(get_int=lambda key: mode)
   state._new_ui_update_time = float('-inf')
   state._update_new_ui()
-  assert (state.new_ui, state.clock_ui, state.robot_ui) == flags and state.new_ui_mode == mode
+  assert (state.new_ui, state.clock_ui, state.robot_ui, state.robot_lxxna_ui) == flags and state.new_ui_mode == mode
 
 
 def test_setting_is_read_twice_a_second_and_never_raises(ui, monkeypatch):
@@ -57,20 +62,24 @@ def test_setting_is_read_twice_a_second_and_never_raises(ui, monkeypatch):
   for now in (100., 100.3, 100.6):
     monkeypatch.setattr(ui.state.time, 'monotonic', lambda now=now: now)
     state._update_new_ui()
-  assert reads == ['NewUi', 'NewUi'] and state.robot_ui and state.new_ui_mode == 3
+  assert reads == ['NewUi', 'NewUi'] and state.robot_ui and not state.robot_lxxna_ui and state.new_ui_mode == 3
+  value['NewUi'] = 4
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.0)
+  state._update_new_ui()
+  assert state.robot_ui and state.robot_lxxna_ui and state.new_ui and state.new_ui_mode == 4
   value['NewUi'] = 2
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.2)
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.6)
   state._update_new_ui()
-  assert state.clock_ui and state.new_ui and not state.robot_ui     # another face without a reboot
+  assert state.clock_ui and state.new_ui and not state.robot_ui and not state.robot_lxxna_ui     # another face without a reboot
   value['NewUi'] = 0
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 101.8)
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.2)
   state._update_new_ui()
-  assert not (state.robot_ui or state.clock_ui or state.new_ui)    # back to the Carrot UI
-  state.robot_ui = state.clock_ui = state.new_ui = True
+  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui)    # back to the default UI
+  state.robot_ui = state.robot_lxxna_ui = state.clock_ui = state.new_ui = True
   state.params = NS(get_int=Mock(side_effect=OSError()))
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.4)
+  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 102.8)
   state._update_new_ui()
-  assert not (state.robot_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 0
+  assert not (state.robot_ui or state.robot_lxxna_ui or state.clock_ui or state.new_ui) and state.new_ui_mode == 0
 
 
 @pytest.mark.parametrize('mode', ['robot', 'clock', 'wayon', 'carrot'])

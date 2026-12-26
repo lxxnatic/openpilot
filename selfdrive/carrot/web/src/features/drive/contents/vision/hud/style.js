@@ -33,7 +33,7 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
   container-type:size; container-name:chud;
   --chud-font:"CarrotClusterHud", "Segoe UI", system-ui, sans-serif;
   --chud-weight:900;
-  --chud-white:#fff; --chud-carrot:#14bc68; --chud-limit:#de4840; --chud-amber:#f4ac36; --chud-stroke:#05090c;
+  --chud-white:#fff; --chud-carrot:#8adaff; --chud-limit:#de4840; --chud-amber:#fcff4d; --chud-stroke:#05090c;
   --chud-muted:#96a0ac;
   /* 코너 온도바: 높이를 토큰으로 정의해 좌하단 존이 정확히 그만큼 올라간다.
    * (line-height:1 이라 높이 = 글자 크기 + 상하 패딩) */
@@ -108,7 +108,7 @@ html:not([data-carrot-mini-hud="1"]) #carrotMiniHud { display:none !important; }
 /* 방향지시등 — 점멸 */
 .chud-turn{width:clamp(120px,28cqw,280px);height:auto;display:block;
   filter:drop-shadow(0 2px 6px rgba(0,0,0,.55))}
-.chud-blinker{fill:#14bc68;stroke:#087641;stroke-width:3;stroke-linejoin:round;
+.chud-blinker{fill:#8adaff;stroke:#1976b2;stroke-width:3;stroke-linejoin:round;
   animation:chud-blink 0.9s steps(1,end) infinite}
 @keyframes chud-blink{0%,50%{opacity:1}50.01%,100%{opacity:.12}}
 @media (prefers-reduced-motion:reduce){.chud-blinker{animation:none;opacity:1}}

@@ -16,12 +16,13 @@ from openpilot.system.hardware import HARDWARE, PC
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
 
-# NewUi, numbered as on WIP-FR so a stored value means the same on both branches (comma 4 only):
-# 0 = Carrot UI, 1 = Wayon/sunnypilot style, 2 = clock face, 3 = robot face.
+# NewUi modes (comma 4 only):
+# 0 = LXXNATIC UI, 1 = simple white lane style, 2 = clock face, 3 = robot face, 4 = robot_LXXNA (Ice Sky).
 NEW_UI_CARROT = 0
 NEW_UI_WAYON = 1
 NEW_UI_CLOCK = 2
 NEW_UI_ROBOT = 3
+NEW_UI_ROBOT_LXXNA = 4
 NEW_UI_CHECK_S = 0.5   # how often the setting is re-read, so a change applies without a reboot
 
 LXXNATIC_UI_V1 = 1
@@ -30,8 +31,8 @@ LXXNATIC_UI_DEFAULT = LXXNATIC_UI_V2
 
 
 def new_ui_mode(value) -> int:
-  """Map a stored NewUi value to a display mode; anything but an integer 0-3 is the Carrot UI."""
-  if isinstance(value, int) and not isinstance(value, bool) and NEW_UI_CARROT <= value <= NEW_UI_ROBOT:
+  """Map a stored NewUi value to a display mode; anything but an integer 0-4 is the default UI."""
+  if isinstance(value, int) and not isinstance(value, bool) and NEW_UI_CARROT <= value <= NEW_UI_ROBOT_LXXNA:
     return value
   return NEW_UI_CARROT
 
@@ -129,11 +130,12 @@ class UIState:
     self.usbgpu_recovery_badge: tuple[str, str] | None = None
     self.egpu_badge: tuple[str, str] | None = None
     self._egpu_update_time: float = float('-inf')
-    # NewUi 3: the comma 4 onroad screen shows the robot face instead of the camera, model and HUD.
+    # NewUi 3/4: the comma 4 onroad screen shows the robot face (4 = robot_LXXNA Ice Sky palette).
     self.new_ui_mode: int = NEW_UI_CARROT
-    self.new_ui: bool = False     # 1-3: the full-width NewUi layout (no right status rail)
-    self.clock_ui: bool = False   # 2: an analog clock replaces the onroad view
-    self.robot_ui: bool = False   # 3: a robot face replaces the onroad view
+    self.new_ui: bool = False          # 1-4: the full-width NewUi layout (no right status rail)
+    self.clock_ui: bool = False        # 2: an analog clock replaces the onroad view
+    self.robot_ui: bool = False        # 3/4: a robot face replaces the onroad view
+    self.robot_lxxna_ui: bool = False  # 4: robot_LXXNA Ice Sky palette
     self._new_ui_update_time: float = float('-inf')
     # LxxnaticUiLayout (NewUi 0 only): 1 = v1 compact, 2 = v2 bold (default).
     self.lxxnatic_ui_layout: int = LXXNATIC_UI_DEFAULT
@@ -204,7 +206,8 @@ class UIState:
     self.new_ui_mode = mode
     self.new_ui = mode >= NEW_UI_WAYON
     self.clock_ui = mode == NEW_UI_CLOCK
-    self.robot_ui = mode == NEW_UI_ROBOT
+    self.robot_ui = mode in (NEW_UI_ROBOT, NEW_UI_ROBOT_LXXNA)
+    self.robot_lxxna_ui = mode == NEW_UI_ROBOT_LXXNA
 
   def _update_lxxnatic_ui_layout(self) -> None:
     now = time.monotonic()

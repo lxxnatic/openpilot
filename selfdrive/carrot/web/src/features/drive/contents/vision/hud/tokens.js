@@ -7,20 +7,19 @@ export const COLORS = Object.freeze({
   white: "#ffffff",
   ink: "#0d1116",
   muted: "#96a0ac",    // DARK_CLUSTER_THEME.muted (150,160,172)
-  carrot: "#14bc68",   // GREEN (20,188,104)
-  blue: "#2684ff",     // BLUE (38,132,255)
+  carrot: "#8adaff",   // Ice Sky primary
+  blue: "#1aa7ff",     // Sky blue
   vehicleNavi: "#c77dff", // Vehicle CAN navigation (199,125,255)
-  amber: "#f4ac36",    // AMBER (244,172,54)
-  override: "#b87018", // CRUISE_OVERRIDE_APPLY_COLOR (184,112,24) — 감속 오버라이드 주황
+  amber: "#fcff4d",    // Star yellow
+  override: "#eab308", // Decel override yellow
   limit: "#de4840",    // RED (222,72,64)
   stroke: "#05090c",   // 텍스트 외곽선
 });
 
-// 주행모드 배지 색 — 클러스터 SPEED_DRIVING_MODE_STYLES 그대로(배경 α는 style.js).
-// 1 연비(0,255,0) / 2 안전(255,165,0) / 3 일반(255,255,255) / 4 고속(255,0,0).
+// 주행모드 배지 색
 export const DRIVE_MODE_COLORS = Object.freeze({
   1: "#00ff00",
-  2: "#ffa500",
+  2: "#fcff4d",
   3: "#ffffff",
   4: "#ff0000",
 });

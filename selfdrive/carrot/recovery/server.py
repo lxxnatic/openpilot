@@ -43,23 +43,23 @@ HTML_PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Recovery</title>
+<title>LXXNATIC Recovery</title>
 <style>
 :root {
-  --md-surface: #090c10;
-  --md-surface-cont: #11161d;
-  --md-surface-cont-h: #1b222c;
-  --md-surface-cont-hh: #262f3b;
-  --md-on-surface: #ffffff;
-  --md-on-surface-var: #eef2f8;
-  --md-outline: #cbd2de;
-  --md-outline-var: #7c8594;
-  --md-stroke-soft: #788191;
-  --md-stroke-strong: #aeb7c8;
-  --md-primary: #ffb06d;
-  --md-on-primary: #3a1800;
-  --md-primary-cont: #7b3e10;
-  --md-on-primary-cont: #fff0e2;
+  --md-surface: #0a0d12;
+  --md-surface-cont: #131820;
+  --md-surface-cont-h: #1b222e;
+  --md-surface-cont-hh: #242d3c;
+  --md-on-surface: #f2f5fa;
+  --md-on-surface-var: #9aa6b8;
+  --md-outline: #c5d0df;
+  --md-outline-var: #647184;
+  --md-stroke-soft: #323c4c;
+  --md-stroke-strong: #8d9ab0;
+  --md-primary: #8adaff;
+  --md-on-primary: #062030;
+  --md-primary-cont: #1976b2;
+  --md-on-primary-cont: #f0f9ff;
   --md-error: #ff9d94;
   --md-on-error: #690005;
   --md-error-cont: #93000a;

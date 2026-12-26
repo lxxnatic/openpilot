@@ -37,6 +37,12 @@ BOTTOM_MIX = 0.5   # how far the eye's lower part leans toward its glow colour
 
 OK_GREEN, AMBER = (90, 235, 150), (255, 176, 40)   # the set speed rolling up / down
 
+# NewUi 4 (robot_LXXNA): LXXNATIC Ice Sky palette (NewUi 3 keeps the original palette above)
+LXXNA_EYE_TOP, LXXNA_GLOW = (188, 238, 255), (46, 178, 255)
+LXXNA_ACTIVE_EYE, LXXNA_ACTIVE_GLOW = (165, 243, 252), (14, 165, 233)
+LXXNA_AMBER_EYE, LXXNA_AMBER_GLOW = (254, 240, 138), (234, 179, 8)
+LXXNA_OK_COLOR, LXXNA_WARN_COLOR = (138, 218, 255), (252, 255, 77)
+
 # the steering wheel along the bottom edge while it drives
 WHEEL_R = 96        # rim radius
 WHEEL_RIM = 8       # half its thickness
@@ -367,11 +373,18 @@ class RobotFace:
     shut = clamp((effort - 0.8) / 0.12, 0, 1)
     tremble = max(m.tremble, effort * 0.9)
 
-    # palette
-    eye, glow = EYE_TOP, GLOW
-    eye, glow = mix(eye, GREEN_EYE, P['green'].v), mix(glow, GREEN_GLOW, P['green'].v)
+    # palette (NewUi 3 keeps original warm orange/green/amber; NewUi 4 robot_LXXNA uses Ice Sky)
+    if getattr(ui_state, "robot_lxxna_ui", False):
+      eye, glow = LXXNA_EYE_TOP, LXXNA_GLOW
+      active_eye, active_glow = LXXNA_ACTIVE_EYE, LXXNA_ACTIVE_GLOW
+      amber_eye, amber_glow = LXXNA_AMBER_EYE, LXXNA_AMBER_GLOW
+    else:
+      eye, glow = EYE_TOP, GLOW
+      active_eye, active_glow = GREEN_EYE, GREEN_GLOW
+      amber_eye, amber_glow = AMBER_EYE, AMBER_GLOW
+    eye, glow = mix(eye, active_eye, P['green'].v), mix(glow, active_glow, P['green'].v)
     amber = clamp(max(P['amber'].v, effort * 0.5), 0, 1)
-    eye, glow = mix(eye, AMBER_EYE, amber), mix(glow, AMBER_GLOW, amber)
+    eye, glow = mix(eye, amber_eye, amber), mix(glow, amber_glow, amber)
     red = clamp(P['red'].v, 0, 1)
     eye, glow = mix(eye, RED_EYE, red), mix(glow, RED_GLOW, red)
     f = clamp(P['flash'].v, 0, 1)
@@ -639,7 +652,10 @@ class RobotFace:
       return
     d = p.direction
     t = p.age - max(p.since, t0)                                 # into the current roll (or the drop-in)
-    accent = eye if d == 0 else OK_GREEN if d > 0 else AMBER
+    if getattr(ui_state, "robot_lxxna_ui", False):
+      accent = eye if d == 0 else LXXNA_OK_COLOR if d > 0 else LXXNA_WARN_COLOR
+    else:
+      accent = eye if d == 0 else OK_GREEN if d > 0 else AMBER
     new = str(int(round(p.value)))
     old = str(int(round(p.prev))) if p.prev > 0 else ''
     n = len(new)

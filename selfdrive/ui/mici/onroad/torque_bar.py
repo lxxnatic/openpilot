@@ -242,7 +242,7 @@ class TorqueBar(Widget):
     )
     end_color = blend_colors(
       rl.Color(255, 255, 255, int(255 * 0.9 * self._torque_line_alpha_filter.x)),
-      rl.Color(255, 115, 0, int(255 * self._torque_line_alpha_filter.x)),  # orange
+      rl.Color(252, 255, 77, int(255 * self._torque_line_alpha_filter.x)),  # star yellow
       max(0, abs(self._torque_filter.x) - 0.75) * 4,
     )
 

@@ -10,7 +10,7 @@ function resolveNavigationWorkerUrl(options, target) {
   const resolveAssetUrl = options.resolveAssetUrl
     || ((logicalId) => globalThis.CarrotAssetUrl.resolve(logicalId));
   const url = String(resolveAssetUrl(NAVIGATION_MEDIA_WORKER_ID) || "");
-  if (!url) throw new Error("Carrot Navi media worker asset URL is empty");
+  if (!url) throw new Error("LXXNA Navi media worker asset URL is empty");
   return url;
 }
 

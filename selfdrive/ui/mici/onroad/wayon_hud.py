@@ -82,7 +82,7 @@ class WayonHud:
     cx, cy = rect.x + 46, rect.y + rect.height - 39 + self._wheel_y.x
     if bottom_clear and not bsm_visible:
       hud._turn_intent.render(rl.Rectangle(cx - 50, cy - 50, 100, 100))
-    color = rl.Color(0, 255, 0, int(self._wheel_alpha.x)) if lateral_active and not critical else \
+    color = rl.Color(138, 218, 255, int(self._wheel_alpha.x)) if lateral_active and not critical else \
       rl.Color(255, 255, 255, int(self._wheel_alpha.x))
     rl.draw_texture_pro(wheel, rl.Rectangle(0, 0, wheel.width, wheel.height),
                         rl.Rectangle(cx, cy, wheel.width, wheel.height), rl.Vector2(25, 25),

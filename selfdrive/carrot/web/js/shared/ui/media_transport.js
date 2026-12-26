@@ -510,7 +510,7 @@ window.CarrotMediaTransport = Object.freeze({
         nav: "--carrot-replay-event-nav",
       };
       const property = variables[category] || "--carrot-replay-event-default";
-      return window.getComputedStyle?.(scrubEvents || root).getPropertyValue(property).trim() || "#ffad66";
+      return window.getComputedStyle?.(scrubEvents || root).getPropertyValue(property).trim() || "#8adaff";
     }
 
     function renderScrubEvents(centerSeconds) {

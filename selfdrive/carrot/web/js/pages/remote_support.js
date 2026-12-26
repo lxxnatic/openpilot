@@ -68,7 +68,7 @@ function updateRemoteSupport(value) {
   remoteText("remoteAccount", net.account || (net.backend === "Stopped" ? "저장된 계정 확인 필요" : "로그인 안 됨"));
   remoteText("remoteHostname", net.hostname);
   remoteText("remoteAddress", (net.addresses || []).filter((ip) => !ip.includes(":")).join(", "));
-  remoteText("remoteProvider", { hl: "HL", wayon: "기존 Wayon", system: "기존 시스템" }[net.provider] || "미설치");
+  remoteText("remoteProvider", { hl: "내장", wayon: "기존 설치", system: "기존 시스템" }[net.provider] || "미설치");
   remoteText("remoteSshState", value.ssh?.enabled ? "SSH 켜짐" : "SSH 꺼짐");
   const power = document.getElementById("remotePower");
   power.checked = ["Running", "Starting", "NeedsMachineAuth"].includes(net.backend);

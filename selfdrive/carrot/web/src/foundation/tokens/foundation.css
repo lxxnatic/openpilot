@@ -35,8 +35,8 @@
   --z-toast: 200;
   --z-overlay: 220;
 
-  /* Wanted Sans everywhere (user request 2026-11-27; bundled in /assets/fonts), then the system face. */
-  --font-sans: "Wanted Sans Variable", "Wanted Sans", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+  /* Asta Sans first (matching comma 4 UI; served from /shared-assets/fonts/asta), then Wanted Sans and system faces. */
+  --font-sans: "Asta Sans", "Wanted Sans Variable", "Wanted Sans", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Pretendard Variable", "Pretendard", "Noto Sans KR", "Roboto", system-ui, sans-serif;
   --font-mono: ui-monospace, "Roboto Mono", SFMono-Regular, Menlo, monospace;
   --fs-headline: 24px;

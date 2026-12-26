@@ -3,10 +3,24 @@
 /* ═══════════════════════════════════════════════════════════ */
 
 /* ── Typeface ──────────────────────────────────────────────────
-   Wanted Sans (user request 2026-11-27), served from the comma so it works
-   without internet. Variable font, weights 400–1000. SIL Open Font License
-   1.1, see /assets/fonts/WantedSans-OFL.txt. Source: github.com/wanteddev/
-   wanted-sans v1.0.3, packages/wanted-sans/fonts/webfonts/variable/complete. */
+   Asta Sans (OFL 1.1, shared with comma 4 UI at /shared-assets/fonts/asta/),
+   followed by Wanted Sans Variable as fallback. AstaSans-Regular.ttf (400) and
+   AstaSans-SemiBold.ttf (500-900) carry the full Korean glyph set; the other
+   static cuts are Latin-only. */
+@font-face {
+  font-family: "Asta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("/shared-assets/fonts/asta/AstaSans-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Asta Sans";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500 900;
+  src: url("/shared-assets/fonts/asta/AstaSans-SemiBold.ttf") format("truetype");
+}
 @font-face {
   font-family: "Wanted Sans Variable";
   font-style: normal;

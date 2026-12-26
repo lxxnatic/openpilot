@@ -30,8 +30,8 @@
   --hud-bar-bg: rgba(255, 255, 255, 0.08);
   --hud-shadow: 0 12px 20px rgba(0, 0, 0, 0.54);
   --hud-text-shadow-strong: 0 1.4px 3.6px rgba(0,0,0,0.94), 0 0 1.2px rgba(0,0,0,0.62);
-  --hud-green: #34c96e;
-  --hud-amber: #ffc94a;
+  --hud-green: #8adaff;
+  --hud-amber: #fcff4d;
   --hud-red: #ff5c5c;
   --hud-support-col-max: 44%;
   width: min(100%, var(--hud-card-width, var(--hud-max-width)));

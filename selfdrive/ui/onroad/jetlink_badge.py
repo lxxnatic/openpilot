@@ -10,12 +10,12 @@ from openpilot.system.ui.lib.wrap_text import wrap_text
 from openpilot.system.ui.widgets.label import gui_label
 
 COLORS = {
-  'active': rl.Color(0, 255, 0, 230),
+  'active': rl.Color(138, 218, 255, 235),
   'ready': rl.Color(255, 255, 255, 230),
   'loading': rl.Color(255, 220, 0, 230),
   'error': rl.Color(255, 70, 70, 255),
   # eGPU attached but its selected model is not installed yet.
-  'not_compiled': rl.Color(255, 165, 0, 230),
+  'not_compiled': rl.Color(252, 255, 77, 235),
 }
 
 
