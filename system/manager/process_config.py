@@ -95,6 +95,9 @@ def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
 def enable_comma_remote(started, params, CP: car.CarParams) -> bool:
   return os.path.isfile('/data/hl-comma-remote/enabled')
 
+def enable_cweb_push(started, params, CP: car.CarParams) -> bool:
+  return bool(os.environ.get("CWEB_PUSH_REPORT_URL", "").strip())
+
 procs = [
   DaemonProcess("manage_athenad", "system.athena.manage_athenad", "AthenadPid"),
 
@@ -161,7 +164,7 @@ procs = [
   PythonProcess("carrot_man", "selfdrive.carrot.carrot_man", always_run, restart_if_crash=True),#, enabled=not PC),
 
   PythonProcess("carrot_server", "selfdrive.carrot.carrot_server", always_run),
-  PythonProcess("cweb_push", "selfdrive.carrot.cweb_push", always_run, enabled=not PC),
+  PythonProcess("cweb_push", "selfdrive.carrot.cweb_push", enable_cweb_push, enabled=not PC),
   PythonProcess("carrot_cluster", "selfdrive.carrot.cluster_autorun", enable_cluster_hud, restart_if_crash=True),
 
   #Xiaoge data broadcaster (conditional on ShareData param)

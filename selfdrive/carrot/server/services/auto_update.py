@@ -353,7 +353,8 @@ async def _notify_cwp(old_head: str) -> None:
   # Best-effort "what changed" push to the CWP NAS, reusing the cweb_push client
   # helpers. Never raises (caller wraps too) and runs the blocking POST in a
   # thread so the aiohttp event loop is never stalled by a dead/slow server.
-  from openpilot.common.params import Params
+  if not old_head:
+    return
 
   from ...cweb_push import (
     _decode_default_report_url,
@@ -362,7 +363,9 @@ async def _notify_cwp(old_head: str) -> None:
     post_json,
   )
 
-  if not old_head:
+  report_url = (os.environ.get("CWEB_PUSH_REPORT_URL") or _decode_default_report_url()).strip()
+  notify_url = (os.environ.get("CWEB_PUSH_NOTIFY_URL") or _default_notify_url(report_url)).strip()
+  if not notify_url:
     return
 
   rc, new_head = await _git(["rev-parse", "HEAD"], GIT_INFO_TIMEOUT)
@@ -385,8 +388,7 @@ async def _notify_cwp(old_head: str) -> None:
 
   files, additions, deletions = await _diff_stats(old_head, new_head)
 
-  report_url = os.environ.get("CWEB_PUSH_REPORT_URL") or _decode_default_report_url()
-  notify_url = os.environ.get("CWEB_PUSH_NOTIFY_URL") or _default_notify_url(report_url)
+  from openpilot.common.params import Params
 
   payload = {
     "deviceId": device_id(Params()),

@@ -15,11 +15,6 @@ from typing import Any
 from openpilot.common.params import Params
 
 
-_DEFAULT_REPORT_URL_KEY = 23
-_DEFAULT_REPORT_URL_BYTES = (
-  127, 99, 99, 103, 100, 45, 56, 56, 116, 96, 103, 57, 125, 120, 122, 126, 121,
-  124, 126, 36, 34, 35, 57, 123, 126, 97, 114, 56, 101, 114, 103, 120, 101, 99,
-)
 DEFAULT_WEB_PORT = 7000
 DEFAULT_IFACE = "wlan0"
 DEFAULT_POLL_INTERVAL_S = 5.0
@@ -31,19 +26,26 @@ MAX_BACKOFF_S = 180.0
 
 
 def _decode_default_report_url() -> str:
-  return "".join(chr(value ^ _DEFAULT_REPORT_URL_KEY) for value in _DEFAULT_REPORT_URL_BYTES)
+  # Default external reporting is disabled unless CWEB_PUSH_REPORT_URL is set.
+  return ""
 
 
 def _default_heartbeat_url(report_url: str) -> str:
-  if report_url.endswith("/report"):
-    return report_url[:-len("/report")] + "/heartbeat"
-  return report_url.rstrip("/") + "/heartbeat"
+  base = str(report_url or "").strip()
+  if not base:
+    return ""
+  if base.endswith("/report"):
+    return base[:-len("/report")] + "/heartbeat"
+  return base.rstrip("/") + "/heartbeat"
 
 
 def _default_notify_url(report_url: str) -> str:
-  if report_url.endswith("/report"):
-    return report_url[:-len("/report")] + "/notify"
-  return report_url.rstrip("/") + "/notify"
+  base = str(report_url or "").strip()
+  if not base:
+    return ""
+  if base.endswith("/report"):
+    return base[:-len("/report")] + "/notify"
+  return base.rstrip("/") + "/notify"
 
 
 def _param_text(params: Params, key: str, default: str = "") -> str:
@@ -197,6 +199,8 @@ class CwebPushReporter:
     print(line, flush=True)
 
   def poll_once(self) -> bool:
+    if not self.report_url:
+      return False
     now = time.monotonic()
     local_ip = get_local_ip(self.iface)
     if not local_ip:
@@ -223,6 +227,8 @@ class CwebPushReporter:
         if self.dry_run:
           self._status("heartbeat_dry_run", ip=local_ip, payload=payload)
           return True
+        if not self.heartbeat_url:
+          return False
         ok, status, body = post_json(self.heartbeat_url, payload, self.timeout_s)
         self._status(
           "heartbeat" if ok else "heartbeat_failed",
@@ -276,12 +282,16 @@ def main() -> None:
   parser.add_argument("--debounce", type=float, default=float(os.environ.get("CWEB_PUSH_DEBOUNCE_S", DEFAULT_DEBOUNCE_S)))
   parser.add_argument("--timeout", type=float, default=float(os.environ.get("CWEB_PUSH_TIMEOUT_S", DEFAULT_TIMEOUT_S)))
   args = parser.parse_args()
-  heartbeat_url = args.heartbeat_url or _default_heartbeat_url(args.url)
+  report_url = str(args.url or "").strip()
+  if not report_url:
+    print("[cweb_push] disabled (no CWEB_PUSH_REPORT_URL configured)", flush=True)
+    return
+  heartbeat_url = str(args.heartbeat_url or "").strip() or _default_heartbeat_url(report_url)
 
   params = Params()
   reporter = CwebPushReporter(
     params=params,
-    report_url=args.url,
+    report_url=report_url,
     heartbeat_url=heartbeat_url,
     iface=args.iface,
     port=args.port,
