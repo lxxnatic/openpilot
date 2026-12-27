@@ -4,7 +4,7 @@ import sys
 import pyray as rl
 from openpilot.common.network_info import start_ip_monitor, label_with_port
 from openpilot.system.hardware import HARDWARE, PC
-from openpilot.system.ui.lib.application import BIG_UI, gui_app
+from openpilot.system.ui.lib.application import BIG_UI, FontWeight, gui_app
 from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -106,9 +106,25 @@ class TextWindow(Widget):
     self._button.render(button_bounds)
 
 
+MAX_TEXT_CHARS = 65536
+
+
+def _load_text_from_args(argv: list[str], stdin) -> str:
+  if len(argv) > 1 and argv[1] == "--stdin":
+    text = stdin.read()
+  elif len(argv) > 1:
+    text = argv[1]
+  else:
+    text = DEMO_TEXT
+
+  if len(text) > MAX_TEXT_CHARS:
+    text = "... (truncated)\n" + text[-MAX_TEXT_CHARS:]
+  return text
+
+
 if __name__ == "__main__":
-  text = sys.argv[1] if len(sys.argv) > 1 else DEMO_TEXT
-  gui_app.init_window("Text Viewer")
+  text = _load_text_from_args(sys.argv, sys.stdin)
+  gui_app.init_window("Text Viewer", font_weights=(FontWeight.NORMAL, FontWeight.PRETENDARD))
   text_window = TextWindow(text)
   for _ in gui_app.render():
     text_window.render(rl.Rectangle(0, 0, gui_app.width, gui_app.height))

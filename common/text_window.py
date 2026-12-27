@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import sys
 import time
 import subprocess
 from openpilot.common.basedir import BASEDIR
@@ -8,10 +9,16 @@ from openpilot.common.basedir import BASEDIR
 class TextWindow:
   def __init__(self, text):
     try:
-      self.text_proc = subprocess.Popen(["./text.py", text],
+      self.text_proc = subprocess.Popen([sys.executable, "./text.py", "--stdin"],
                                         stdin=subprocess.PIPE,
                                         cwd=os.path.join(BASEDIR, "system", "ui"),
                                         close_fds=True)
+      if self.text_proc.stdin is not None:
+        try:
+          self.text_proc.stdin.write(str(text).encode("utf-8", "replace"))
+          self.text_proc.stdin.flush()
+        finally:
+          self.text_proc.stdin.close()
     except OSError:
       self.text_proc = None
 
@@ -32,7 +39,7 @@ class TextWindow:
   def wait_for_exit(self):
     if self.text_proc is not None:
       while True:
-        if self.get_status() == 1:
+        if self.get_status() is not None:
           return
         time.sleep(0.1)
 

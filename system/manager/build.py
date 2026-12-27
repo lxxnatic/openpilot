@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,26 @@ CACHE_DIR = Path("/data/scons_cache" if AGNOS else "/tmp/scons_cache")
 TOTAL_SCONS_NODES = 2705
 MAX_BUILD_PROGRESS = 100
 
+
+def remove_empty_build_outputs(root: Path) -> int:
+  removed = 0
+  for directory, dirs, files in os.walk(root):
+    dirs[:] = [d for d in dirs if d != ".git"]
+    for name in files:
+      path = Path(directory) / name
+      if path.suffix not in {".o", ".os", ".a"}:
+        continue
+      try:
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_size == 0:
+          path.unlink()
+          removed += 1
+          print(f"Removed empty build output: {path.relative_to(root)}")
+      except OSError as exc:
+        print(f"Empty build output recovery stopped for {path}: {exc}")
+  return removed
+
+
 def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
   env = os.environ.copy()
   env['SCONS_PROGRESS'] = "1"
@@ -26,6 +47,7 @@ def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
     nproc = 2
 
   extra_args = ["--minimal"] if minimal else []
+  cache_option = "--cache-populate"
 
   if AGNOS:
     HARDWARE.set_power_save(False)
@@ -34,9 +56,14 @@ def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
   # building with all cores can result in using too
   # much memory, so retry with less parallelism
   compile_output: list[bytes] = []
-  for n in (nproc, nproc/2, 1):
+  attempts = [nproc, nproc/2, 1]
+  attempt = 0
+  drained_stdout = False
+  while attempt < len(attempts):
+    n = attempts[attempt]
     compile_output.clear()
-    scons: subprocess.Popen = subprocess.Popen(["scons", f"-j{int(n)}", "--cache-populate", *extra_args], cwd=BASEDIR, env=env,
+    drained_stdout = False
+    scons: subprocess.Popen = subprocess.Popen(["scons", f"-j{int(n)}", cache_option, *extra_args], cwd=BASEDIR, env=env,
                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert scons.stdout is not None
 
@@ -55,17 +82,30 @@ def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
         elif len(line):
           compile_output.append(line)
           line_text = line.decode('utf8', 'replace')
-          spinner.update(line_text)
           print(line_text)
+          spinner.update(line_text)
       except Exception:
         pass
 
     if scons.returncode == 0:
       break
 
+    if scons.stdout is not None:
+      compile_output += scons.stdout.read().split(b'\n')
+      drained_stdout = True
+
+    if AGNOS and HARDWARE.get_device_type() == "mici" and cache_option != "--cache-disable":
+      if remove_empty_build_outputs(Path(BASEDIR)) > 0:
+        spinner.update("Repairing empty build files; retrying without cache")
+        cache_option = "--cache-disable"
+        # One low-memory recovery attempt, including after the last normal attempt.
+        attempts[attempt + 1:] = [1]
+
+    attempt += 1
+
   if scons.returncode != 0:
     # Read remaining output
-    if scons.stdout is not None:
+    if scons.stdout is not None and not drained_stdout:
       compile_output += scons.stdout.read().split(b'\n')
 
     # Build failed log errors

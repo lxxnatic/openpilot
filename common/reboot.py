@@ -33,6 +33,7 @@ def _play_sound():
   # prevent reboot. This also works offroad, when soundd is stopped.
   import numpy as np
   import sounddevice as sd
+  sd._array = lambda buf, channels, dtype: np.frombuffer(buf, dtype=dtype).reshape(-1, channels)
 
   volume = _sound_volume()
   if volume == 0:
