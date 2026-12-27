@@ -188,10 +188,44 @@ def test_backdrop_and_shadow_images():
   rgba = P.art_background(art)
   assert rgba.shape == (P.ART_BG_H, P.ART_BG_W, 4) and (rgba[..., 3] == 255).all()
   assert rgba[30, 2, 0] > rgba[30, -3, 0] > rgba[30, -3, 1], "the song's colour, darker to the right"
+
+  # Extreme covers (pitch black, bright pastel, half-black/half-violet) stay in a consistent brightness envelope
+  black_rgba = P.art_background(np.zeros((64, 64, 3), dtype=np.float32))
+  pale_rgba = P.art_background(np.full((64, 64, 3), [0.85, 0.92, 0.98], dtype=np.float32))
+  split = np.zeros((64, 64, 3), dtype=np.float32)
+  split[:, 32:] = [0.6, 0.5, 0.9]
+  split_rgba = P.art_background(split)
+  for out in (black_rgba, pale_rgba, split_rgba):
+    mean_luma = float((0.2126 * out[..., 0] + 0.7152 * out[..., 1] + 0.0722 * out[..., 2]).mean() / 255.0)
+    assert 0.14 <= mean_luma <= 0.42
+  assert split_rgba[30, 2, 2] > 60, "half-black cover still fills the left half with ambient violet glow"
+
   shadow = P.cover_shadow()
   n = shadow.shape[0]
   assert (shadow[..., :3] == 0).all() and shadow[n // 2, n // 2, 3] >= 150
   assert shadow[0].max() <= 2 and shadow[:, 0].max() <= 2, "nothing left at its edge"
+
+
+def test_mesh_palette_normalizes_hsv_and_handles_fallbacks():
+  # Pure-black fallback -> ice-blue harmonic triad within configured HSV envelope
+  fallback = P._select_mesh_palette([0.0] * 24, [0.0] * 24, [0.0] * 24, [0.0] * 24, 0.0, (0.0, 0.0, 0.0))
+  assert len(fallback) == 3
+  for col in fallback:
+    _h, s, v = P._rgb_to_hsv(*col)
+    assert P.ART_MESH_MIN_SAT - 1e-4 <= s <= P.ART_MESH_MAX_SAT + 1e-4
+    assert 0.55 <= v <= 0.67
+
+  # Distinct hue bins stay separated and single-point mesh dims toward the right
+  bw, br, bg, bb = [0.0] * 24, [0.0] * 24, [0.0] * 24, [0.0] * 24
+  bw[0], br[0] = 10.0, 8.0      # red
+  bw[8], bg[8] = 6.0, 5.0       # green
+  bw[16], bb[16] = 5.0, 4.5     # blue
+  pal = P._select_mesh_palette(bw, br, bg, bb, 21.0, (8.0, 5.0, 4.5))
+  hues = [P._rgb_to_hsv(*col)[0] for col in pal]
+  assert abs(hues[0] - hues[1]) > 0.1 and abs(hues[1] - hues[2]) > 0.1
+  left_px = P._mesh_color_at(0.15, 0.5, pal)
+  right_px = P._mesh_color_at(0.95, 0.5, pal)
+  assert sum(left_px) > sum(right_px)
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")

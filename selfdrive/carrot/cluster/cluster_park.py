@@ -120,11 +120,21 @@ def ambient_centre(blob, t: float) -> tuple[float, float]:
   return (x + ax * math.sin(2.0 * math.pi * t / px + phase), y + ay * math.sin(2.0 * math.pi * t / py + phase * 0.7))
 
 
-# the album art behind it all: its middle, blurred (CSS blur 70 px of a 2160 px wide image), brightened 1.9x and
-# saturated 1.7x, under a left-to-right darkening
+# the album art behind it all: Apple Music-style dominant-color ambient mesh extracted from the full cover,
+# normalized into a consistent HSV envelope, blended across three soft glows under a gentle left-to-right darkening
 ART_BG_W, ART_BG_H = 240, 60
-ART_BRIGHTNESS, ART_SATURATION = 1.9, 1.7
-ART_DIM = ((0.0, 0.35), (0.6, 0.70), (1.0, 0.85))   # BG at these alphas across the panel
+ART_MESH_TARGET_V = 0.62
+ART_MESH_MIN_SAT = 0.59
+ART_MESH_MAX_SAT = 0.89
+ART_MESH_SAT_BOOST = 1.5
+ART_MESH_GLOW_SPREAD = 1.35
+ART_MESH_DIM_RIGHT = 0.30
+ART_DIM = ((0.0, 0.08), (0.6, ART_MESH_DIM_RIGHT * 0.55), (1.0, ART_MESH_DIM_RIGHT))   # BG at these alphas across the panel
+ART_MESH_BLOBS = (
+  (0.18, 0.46, 0.34, 0.82, 0.92),
+  (0.52, 0.25, 0.36, 0.78, 0.76),
+  (0.66, 0.86, 0.34, 0.74, 0.62),
+)
 
 # the title and the artist scroll slowly when wider than their column: rest 2 s, then slide left by one text width plus
 # a gap of 1.2 em with a second copy following; both ends fade over 1 em (the left end only once the line moves)
@@ -326,36 +336,191 @@ def _box_blur(a, radius: int, axis: int):
   return (hi - lo) / float(2 * radius + 1)
 
 
-def art_background(rgb, out_w: int = ART_BG_W, out_h: int = ART_BG_H):
-  """The backdrop from the album art (H x W x 3 floats 0..1, square): blurred, brightened, saturated, darkened left to
-  right, as the panel's view of a 2160 px image's middle. Returns out_h x out_w x 4 uint8 RGBA, drawn stretched over
-  the whole panel."""
+def _rgb_to_hsv(r: float, g: float, b: float) -> tuple[float, float, float]:
+  mx = max(r, g, b)
+  mn = min(r, g, b)
+  d = mx - mn
+  if d <= 1e-6:
+    h = 0.0
+  elif mx == r:
+    h = ((g - b) / d + (6.0 if g < b else 0.0)) / 6.0
+  elif mx == g:
+    h = ((b - r) / d + 2.0) / 6.0
+  else:
+    h = ((r - g) / d + 4.0) / 6.0
+  s = d / mx if mx > 1e-6 else 0.0
+  return h % 1.0, s, mx
+
+
+def _hsv_to_rgb(h: float, s: float, v: float) -> tuple[float, float, float]:
+  h = h % 1.0
+  i = int(math.floor(h * 6.0))
+  f = h * 6.0 - i
+  p = v * (1.0 - s)
+  q = v * (1.0 - f * s)
+  t = v * (1.0 - (1.0 - f) * s)
+  sector = i % 6
+  if sector == 0:
+    return v, t, p
+  if sector == 1:
+    return q, v, p
+  if sector == 2:
+    return p, v, t
+  if sector == 3:
+    return p, q, v
+  if sector == 4:
+    return t, p, v
+  return v, p, q
+
+
+def _select_mesh_palette(
+  bin_w: list[float],
+  bin_r: list[float],
+  bin_g: list[float],
+  bin_b: list[float],
+  all_w: float,
+  all_rgb: tuple[float, float, float],
+  min_sat: float = ART_MESH_MIN_SAT,
+  max_sat: float = ART_MESH_MAX_SAT,
+  sat_boost: float = ART_MESH_SAT_BOOST,
+  target_v: float = ART_MESH_TARGET_V,
+) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
+  """Pick 3 hue-separated dominant colors from a 24-bin histogram and normalize them into a uniform HSV envelope."""
+  bins = len(bin_w)
+  smooth_w = [
+    bin_w[(i - 1) % bins] * 0.25 + bin_w[i] * 0.5 + bin_w[(i + 1) % bins] * 0.25
+    for i in range(bins)
+  ]
+  order = sorted(range(bins), key=lambda i: (-smooth_w[i], i))
+  chosen: list[int] = []
+  for idx in order:
+    if bin_w[idx] <= 0.0:
+      continue
+    if all(min(abs(c - idx), bins - abs(c - idx)) >= 3 for c in chosen):
+      if not chosen or smooth_w[idx] >= smooth_w[chosen[0]] * 0.10:
+        chosen.append(idx)
+    if len(chosen) == 3:
+      break
+
+  raw_hsv = [
+    _rgb_to_hsv(bin_r[idx] / bin_w[idx], bin_g[idx] / bin_w[idx], bin_b[idx] / bin_w[idx])
+    for idx in chosen
+  ]
+  if not raw_hsv:
+    if all_w > 0.0:
+      raw_hsv.append(_rgb_to_hsv(all_rgb[0] / all_w, all_rgb[1] / all_w, all_rgb[2] / all_w))
+    else:
+      raw_hsv.append((202.0 / 360.0, 0.55, 0.45))
+  if len(raw_hsv) == 1:
+    h0, s0, v0 = raw_hsv[0]
+    raw_hsv.append(((h0 + 0.085) % 1.0, max(s0 * 0.9, 0.25), v0 * 0.92))
+  if len(raw_hsv) == 2:
+    h0, s0, v0 = raw_hsv[0]
+    raw_hsv.append(((h0 + 0.92) % 1.0, max(s0 * 0.85, 0.25), v0 * 0.86))
+
+  v_offsets = (0.03, -0.01, -0.05)
+  normalized = []
+  for idx, (h, s, _v) in enumerate(raw_hsv[:3]):
+    norm_s = max(min_sat, min(max_sat, s * sat_boost))
+    norm_v = max(0.14, min(0.72, target_v + v_offsets[idx]))
+    normalized.append(_hsv_to_rgb(h, norm_s, norm_v))
+  return normalized[0], normalized[1], normalized[2]
+
+
+def _extract_mesh_palette_numpy(img) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
   import numpy as np
-  img = np.asarray(rgb, dtype=np.float32)
-  size = img.shape[0]
-  img = _blur(img, 70.0 / 2160.0 * size)
-  img = np.clip(img * ART_BRIGHTNESS, 0.0, 1.0)
-  s = ART_SATURATION
-  m = np.array([[0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
-                [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
-                [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s]], dtype=np.float32)
-  img = np.clip(img @ m.T, 0.0, 1.0)
-  # the panel shows x 120..2040 and y 840..1320 of the 2160 px image
-  x0, x1 = 120.0 / 2160.0 * size, 2040.0 / 2160.0 * size
-  y0, y1 = 840.0 / 2160.0 * size, 1320.0 / 2160.0 * size
-  xs = x0 + (np.arange(out_w, dtype=np.float32) + 0.5) / out_w * (x1 - x0) - 0.5
-  ys = y0 + (np.arange(out_h, dtype=np.float32) + 0.5) / out_h * (y1 - y0) - 0.5
-  xi = np.clip(np.floor(xs).astype(int), 0, size - 2)
-  yi = np.clip(np.floor(ys).astype(int), 0, size - 2)
-  fx = np.clip(xs - xi, 0.0, 1.0)[None, :, None]
-  fy = np.clip(ys - yi, 0.0, 1.0)[:, None, None]
-  a, b = img[yi][:, xi], img[yi][:, xi + 1]
-  c, d = img[yi + 1][:, xi], img[yi + 1][:, xi + 1]
-  out = (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
-  fr = (np.arange(out_w, dtype=np.float32) + 0.5) / out_w
-  dim = np.interp(fr, [p for p, _ in ART_DIM], [v for _, v in ART_DIM]).astype(np.float32)[None, :, None]
-  bg = np.array(L3.BG[:3], dtype=np.float32)[None, None, :] / 255.0
-  out = out * (1.0 - dim) + bg * dim
+  h, w = img.shape[:2]
+  if h >= 8 and w >= 8:
+    mh, mw = max(1, h // 48), max(1, w // 48)
+    sy, sx = max(1, (h - 2 * mh) // 48), max(1, (w - 2 * mw) // 48)
+    sample = img[mh:h - mh:sy, mw:w - mw:sx].reshape(-1, 3)
+  else:
+    sample = img.reshape(-1, 3)
+  r, g, b = sample[:, 0], sample[:, 1], sample[:, 2]
+  mx = np.maximum(np.maximum(r, g), b)
+  mn = np.minimum(np.minimum(r, g), b)
+  d = mx - mn
+  v = mx
+  s = np.where(mx > 1e-6, d / np.maximum(mx, 1e-6), 0.0)
+  nz = d > 1e-6
+  safe_d = np.where(nz, d, 1.0)
+  r_max = nz & (mx == r)
+  g_max = nz & (~r_max) & (mx == g)
+  b_max = nz & (~r_max) & (~g_max)
+  hue = np.zeros_like(mx)
+  hue = np.where(r_max, ((g - b) / safe_d + np.where(g < b, 6.0, 0.0)) / 6.0, hue)
+  hue = np.where(g_max, ((b - r) / safe_d + 2.0) / 6.0, hue)
+  hue = np.where(b_max, ((r - g) / safe_d + 4.0) / 6.0, hue)
+
+  valid_v = v >= 0.08
+  val_w = np.maximum(0.05, 1.0 - np.abs(v - 0.58) * 0.95)
+  all_mask_w = np.where(valid_v, val_w, 0.0)
+  all_w = float(all_mask_w.sum())
+  all_rgb = (
+    float((r * all_mask_w).sum()),
+    float((g * all_mask_w).sum()),
+    float((b * all_mask_w).sum()),
+  )
+  keep = valid_v & ~((v > 0.96) & (s < 0.06))
+  weights = np.where(keep, (0.08 + np.power(s, 1.35)) * val_w, 0.0)
+  bin_idx = (np.floor(hue * 24.0).astype(np.int32)) % 24
+  bin_w = np.bincount(bin_idx, weights=weights, minlength=24).tolist()
+  bin_r = np.bincount(bin_idx, weights=r * weights, minlength=24).tolist()
+  bin_g = np.bincount(bin_idx, weights=g * weights, minlength=24).tolist()
+  bin_b = np.bincount(bin_idx, weights=b * weights, minlength=24).tolist()
+  return _select_mesh_palette(bin_w, bin_r, bin_g, bin_b, all_w, all_rgb)
+
+
+def _mesh_color_at(
+  nx: float,
+  ny: float,
+  palette: tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]],
+) -> tuple[float, float, float]:
+  """Single-point mesh evaluation (pure Python mirror of art_background, useful for non-numpy tests)."""
+  bg = (L3.BG[0] / 255.0, L3.BG[1] / 255.0, L3.BG[2] / 255.0)
+  r = bg[0] * 0.82 + palette[0][0] * 0.18
+  g = bg[1] * 0.82 + palette[0][1] * 0.18
+  b = bg[2] * 0.82 + palette[0][2] * 0.18
+  for (cx, cy, rx_base, ry_base, alpha), col in zip(ART_MESH_BLOBS, palette, strict=True):
+    dx = (nx - cx) / (rx_base * ART_MESH_GLOW_SPREAD)
+    dy = (ny - cy) / (ry_base * ART_MESH_GLOW_SPREAD)
+    w = math.exp(-(dx * dx + dy * dy) * 1.45) * alpha
+    r = r * (1.0 - w) + col[0] * w
+    g = g * (1.0 - w) + col[1] * w
+    b = b * (1.0 - w) + col[2] * w
+  if nx <= 0.6:
+    dim = ART_DIM[0][1] + (nx / 0.6) * (ART_DIM[1][1] - ART_DIM[0][1])
+  else:
+    dim = ART_DIM[1][1] + ((nx - 0.6) / 0.4) * (ART_DIM[2][1] - ART_DIM[1][1])
+  return (
+    _clamp01(r * (1.0 - dim) + bg[0] * dim),
+    _clamp01(g * (1.0 - dim) + bg[1] * dim),
+    _clamp01(b * (1.0 - dim) + bg[2] * dim),
+  )
+
+
+def art_background(rgb, out_w: int = ART_BG_W, out_h: int = ART_BG_H):
+  """The backdrop from the album art (H x W x 3 floats 0..1): extracts 3 dominant accent colors normalized into a
+  consistent HSV envelope and blends them as a smooth ambient mesh under a gentle left-to-right darkening. Returns
+  out_h x out_w x 4 uint8 RGBA, drawn stretched over the whole panel."""
+  import numpy as np
+  img = np.clip(np.asarray(rgb, dtype=np.float32), 0.0, 1.0)
+  palette = _extract_mesh_palette_numpy(img)
+  nx = (np.arange(out_w, dtype=np.float32) + 0.5) / float(out_w)
+  ny = (np.arange(out_h, dtype=np.float32) + 0.5) / float(out_h)
+  bg = np.array(L3.BG[:3], dtype=np.float32) / 255.0
+  c1 = np.array(palette[0], dtype=np.float32)
+  out = np.broadcast_to(bg * 0.82 + c1 * 0.18, (out_h, out_w, 3)).copy()
+  for (cx, cy, rx_base, ry_base, alpha), col in zip(ART_MESH_BLOBS, palette, strict=True):
+    rx = rx_base * ART_MESH_GLOW_SPREAD
+    ry = ry_base * ART_MESH_GLOW_SPREAD
+    dx = (nx[None, :] - cx) / rx
+    dy = (ny[:, None] - cy) / ry
+    w = (np.exp(-(dx * dx + dy * dy) * 1.45) * alpha)[..., None].astype(np.float32)
+    col_arr = np.array(col, dtype=np.float32)[None, None, :]
+    out = out * (1.0 - w) + col_arr * w
+  dim = np.interp(nx, [p for p, _ in ART_DIM], [v for _, v in ART_DIM]).astype(np.float32)[None, :, None]
+  out = out * (1.0 - dim) + bg[None, None, :] * dim
   rgba = np.empty((out_h, out_w, 4), dtype=np.uint8)
   rgba[..., :3] = np.clip(out * 255.0 + 0.5, 0, 255).astype(np.uint8)
   rgba[..., 3] = 255
