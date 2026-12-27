@@ -341,6 +341,23 @@ class InterClockFontCache:
     return total_w
 
 
+_DRAW_CIRCLE_GRADIENT_VECTOR: bool | None = None
+
+
+def _draw_circle_gradient(center_x: float, center_y: float, radius: float,
+                          inner: rl.Color, outer: rl.Color) -> None:
+  """Call raylib DrawCircleGradient across raylib 6.0 (Vector2) and 5.5 (int, int) signatures."""
+  global _DRAW_CIRCLE_GRADIENT_VECTOR
+  if _DRAW_CIRCLE_GRADIENT_VECTOR is not False:
+    try:
+      rl.draw_circle_gradient(rl.Vector2(center_x, center_y), radius, inner, outer)
+      _DRAW_CIRCLE_GRADIENT_VECTOR = True
+      return
+    except TypeError:
+      _DRAW_CIRCLE_GRADIENT_VECTOR = False
+  rl.draw_circle_gradient(int(round(center_x)), int(round(center_y)), radius, inner, outer)
+
+
 class ClockFace:
   def __init__(self):
     self._fonts = InterClockFontCache()
@@ -355,21 +372,15 @@ class ClockFace:
     if glow_alpha <= 0.01:
       return
 
-    use_scissor = hasattr(rl, "begin_scissor_mode") and hasattr(rl, "end_scissor_mode")
-    if use_scissor:
-      rl.begin_scissor_mode(int(rect.x), int(rect.y), int(rect.width), int(rect.height))
-    try:
-      rl.draw_circle_gradient(int(round(ox + 268.0 * sx)), int(round(oy + 108.0 * sy)),
-                              max(1, int(round(290.0 * s))),
-                              mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.34 * glow_alpha),
-                              mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
-      rl.draw_circle_gradient(int(round(ox + 268.0 * sx)), int(round(oy + 96.0 * sy)),
-                              max(1, int(round(160.0 * s))),
-                              mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.32 * glow_alpha),
-                              mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
-    finally:
-      if use_scissor:
-        rl.end_scissor_mode()
+    # AugmentedRoadView already holds scissor clipping on _content_rect; do not call end_scissor_mode() here.
+    _draw_circle_gradient(ox + 268.0 * sx, oy + 108.0 * sy,
+                          max(1.0, 290.0 * s),
+                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.34 * glow_alpha),
+                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
+    _draw_circle_gradient(ox + 268.0 * sx, oy + 96.0 * sy,
+                          max(1.0, 160.0 * s),
+                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.32 * glow_alpha),
+                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
 
     for star_x, star_y, star_r, star_a in _STARS:
       rl.draw_circle_v(rl.Vector2(ox + star_x * sx, oy + star_y * sy), star_r * s,

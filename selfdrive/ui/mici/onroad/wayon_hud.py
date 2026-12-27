@@ -98,7 +98,12 @@ class WayonHud:
     size = 112
     measured = measure_text_cached(hud._font_display, text, size)
     size *= min(1, 190 / max(1, measured.x))
-    rl.draw_circle_gradient(int(rect.x + 81), int(rect.y + 81), 81, rl.Color(0, 0, 0, int(127 * alpha)), rl.BLANK)
+    cx, cy = rect.x + 81, rect.y + 81
+    inner = rl.Color(0, 0, 0, int(127 * alpha))
+    try:
+      rl.draw_circle_gradient(rl.Vector2(cx, cy), 81, inner, rl.BLANK)
+    except TypeError:
+      rl.draw_circle_gradient(int(cx), int(cy), 81, inner, rl.BLANK)
     color = rl.Color(255, 255, 255, int(230 * alpha))
     rl.draw_text_ex(hud._font_display, text, rl.Vector2(rect.x + 17, rect.y - 4), size, 0, color)
     rl.draw_text_ex(hud._font_semi_bold, tr("MAX"), rl.Vector2(rect.x + 25, rect.y + 109), 36, 0, color)

@@ -228,3 +228,27 @@ def test_sun_height_matches_known_seoul_values(clock):
   assert clock.m.sun_elevation_deg(utc(2026, 12, 21, 3, 30)) == pytest.approx(90 - 37.5 - 23.44, abs=1.0)
   assert clock.m.sun_elevation_deg(utc(2026, 6, 21, 3, 30)) == pytest.approx(90 - 37.5 + 23.44, abs=1.0)
   assert clock.m.sun_elevation_deg(utc(2026, 6, 21, 15, 30)) < -20
+
+
+@pytest.mark.parametrize('raylib_major', [6, 5])
+def test_draw_circle_gradient_supports_raylib_6_and_5_signatures_without_scissor_leak(clock, monkeypatch, raylib_major):
+  recorded = []
+  if raylib_major == 6:
+    def strict_grad(center, radius, inner, outer):
+      assert isinstance(center, tuple) and len(center) == 2
+      recorded.append((center, radius, inner, outer))
+  else:
+    def strict_grad(cx, cy, radius, inner, outer):
+      assert isinstance(cx, int) and isinstance(cy, int)
+      recorded.append((cx, cy, radius, inner, outer))
+
+  monkeypatch.setattr(clock.m, '_DRAW_CIRCLE_GRADIENT_VECTOR', None)
+  monkeypatch.setattr(clock.m.rl, 'draw_circle_gradient', strict_grad)
+
+  face = clock.m.ClockFace()
+  ts = _kst_ts(2026, 12, 26, 9, 42, 36)
+  face.render(NS(x=0, y=0, width=536, height=240), timestamp=ts, night=False)
+
+  assert len(recorded) == 2
+  assert not any(c[0] in ('begin_scissor_mode', 'end_scissor_mode') for c in clock.calls)
+
