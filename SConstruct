@@ -53,6 +53,11 @@ ffmpeg_shared = any(
   name.startswith('libavcodec.so') or (name.startswith('libavcodec') and name.endswith('.dylib'))
   for name in _ffmpeg_lib_names
 )
+ffmpeg_libs = ['avformat', 'avcodec', 'swresample', 'avutil']
+if not ffmpeg_shared:
+  ffmpeg_libs += ['x264', 'z']
+  if arch != "Darwin":
+    ffmpeg_libs += ['va', 'va-drm', 'drm']
 
 
 # ***** enforce a whitelist of system libraries *****
@@ -226,7 +231,7 @@ else:
 np_version = SCons.Script.Value(np.__version__)
 Export('envCython', 'np_version')
 
-Export('env', 'arch')
+Export('env', 'arch', 'ffmpeg_libs')
 
 # Setup cache dir
 cache_dir = '/data/scons_cache' if arch == "larch64" else '/tmp/scons_cache'

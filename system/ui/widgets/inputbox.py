@@ -193,7 +193,7 @@ class InputBox(Widget):
     key = rl.get_key_pressed()
     if key != 0:
       self._process_key(key)
-      if key in (rl.KEY_LEFT, rl.KEY_RIGHT, rl.KEY_BACKSPACE, rl.KEY_DELETE):
+      if key in (rl.KeyboardKey.KEY_LEFT, rl.KeyboardKey.KEY_RIGHT, rl.KeyboardKey.KEY_BACKSPACE, rl.KeyboardKey.KEY_DELETE):
         self._last_key_pressed = key
         self._key_press_time = 0
 
@@ -212,17 +212,17 @@ class InputBox(Widget):
       self.add_char_at_cursor(chr(char))
 
   def _process_key(self, key):
-    if key == rl.KEY_LEFT:
+    if key == rl.KeyboardKey.KEY_LEFT:
       if self._cursor_position > 0:
         self.set_cursor_position(self._cursor_position - 1)
-    elif key == rl.KEY_RIGHT:
+    elif key == rl.KeyboardKey.KEY_RIGHT:
       if self._cursor_position < len(self._input_text):
         self.set_cursor_position(self._cursor_position + 1)
-    elif key == rl.KEY_BACKSPACE:
+    elif key == rl.KeyboardKey.KEY_BACKSPACE:
       self.delete_char_before_cursor()
-    elif key == rl.KEY_DELETE:
+    elif key == rl.KeyboardKey.KEY_DELETE:
       self.delete_char_at_cursor()
-    elif key == rl.KEY_HOME:
+    elif key == rl.KeyboardKey.KEY_HOME:
       self.set_cursor_position(0)
-    elif key == rl.KEY_END:
+    elif key == rl.KeyboardKey.KEY_END:
       self.set_cursor_position(len(self._input_text))

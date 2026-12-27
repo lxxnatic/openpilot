@@ -31,7 +31,11 @@ function agnos_init {
     if python3 $AGNOS_PY --verify $MANIFEST; then
       sudo reboot
     fi
-    $DIR/system/hardware/tici/updater $AGNOS_PY $MANIFEST
+    if [ -f "$DIR/system/ui/updater.py" ] && python3 -c "import jeepney" > /dev/null 2>&1; then
+      python3 "$DIR/system/ui/updater.py" "$AGNOS_PY" "$MANIFEST"
+    else
+      $DIR/system/hardware/tici/updater $AGNOS_PY $MANIFEST
+    fi
   fi
 }
 
@@ -85,7 +89,7 @@ function ensure_python_package {
 function bootstrap_runtime_dependencies {
   # Camera widgets import DMA-BUF frames through EGL. AGNOS 20.8 ships a
   # CPU-only raylib that imports successfully but has no EGL display.
-  if [[ -f /AGNOS && "$AGNOS_VERSION" == 20.8 ]]; then
+  if [[ -f /AGNOS && ( "$AGNOS_VERSION" == 20.8 || "$(< /VERSION)" == 20.* ) ]]; then
     ensure_python_package "importlib.metadata as md; assert md.version('comma-deps-raylib') == '6.0.0.1.post103'; import pyray; from raylib._backend import BACKEND_LINK_ARGS, COMMA; assert '-lEGL' in BACKEND_LINK_ARGS[COMMA]" \
       "comma-deps-raylib==6.0.0.1.post103" 1 || return 1
   fi
@@ -261,6 +265,7 @@ function launch {
 
   # hardware specific init
   if [ -f /AGNOS ]; then
+    ensure_python_package serial pyserial 0
     agnos_init
   fi
 
@@ -280,27 +285,9 @@ function launch {
   fi
   prepare_big_model_if_needed
 
-  rm selfdrive/pandad/*.so
+  rm -f selfdrive/pandad/*.so
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1500 > /tmp/launch_log
-  if python -c "import flask" > /dev/null 2>&1; then
-    echo "Flask already installed."
-  else
-    echo "Flask installing."
-    pip install flask
-  fi
-  if python -c "import shapely" > /dev/null 2>&1; then
-    echo "shapely already installed."
-  else
-    echo "shapely installing."
-    pip install shapely
-  fi
-  if python -c "import kaitaistruct" > /dev/null 2>&1; then
-    echo "kaitaistruct already installed."
-  else
-    echo "kaitaistruct installing."
-    pip install kaitaistruct
-  fi
   if python3 -c "import msgpack" > /dev/null 2>&1; then
     echo "msgpack already installed."
   else

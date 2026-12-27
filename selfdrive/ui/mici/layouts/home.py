@@ -8,7 +8,7 @@ import pyray as rl
 
 from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import gui_label
@@ -284,7 +284,7 @@ class MiciHomeLayout(Widget):
       CLOCK_FONT_SIZE,
       COLOR_CLOCK,
       FontWeight.SEMI_BOLD,
-      alignment=rl.GuiTextAlignment.TEXT_ALIGN_LEFT,
+      alignment=TextAlignment.LEFT,
       elide_right=False,
     )
     left_end = clock_x + clock_w
@@ -302,7 +302,7 @@ class MiciHomeLayout(Widget):
           VERSION_FONT_SIZE,
           COLOR_MUTED,
           FontWeight.MEDIUM,
-          alignment=rl.GuiTextAlignment.TEXT_ALIGN_LEFT,
+          alignment=TextAlignment.LEFT,
           elide_right=False,
         )
         ver_x = sep_x + sep_w + 8
@@ -314,7 +314,7 @@ class MiciHomeLayout(Widget):
           VERSION_FONT_SIZE,
           COLOR_MUTED,
           FontWeight.MEDIUM,
-          alignment=rl.GuiTextAlignment.TEXT_ALIGN_LEFT,
+          alignment=TextAlignment.LEFT,
           elide_right=True,
         )
         left_end = ver_x + draw_ver_w
@@ -400,7 +400,7 @@ class MiciHomeLayout(Widget):
       FOOTER_FONT_SIZE,
       ip_color,
       FontWeight.MEDIUM,
-      alignment=rl.GuiTextAlignment.TEXT_ALIGN_RIGHT,
+      alignment=TextAlignment.RIGHT,
       elide_right=True,
     )
     dot_cx = ip_x - 8 - DOT_RADIUS
@@ -432,7 +432,7 @@ class MiciHomeLayout(Widget):
         BRANCH_FONT_SIZE,
         COLOR_PILL_TEXT,
         FontWeight.SEMI_BOLD,
-        alignment=rl.GuiTextAlignment.TEXT_ALIGN_CENTER,
+        alignment=TextAlignment.CENTER,
         elide_right=True,
       )
 
@@ -445,7 +445,7 @@ class MiciHomeLayout(Widget):
           FOOTER_FONT_SIZE,
           COLOR_DATE,
           FontWeight.MEDIUM,
-          alignment=rl.GuiTextAlignment.TEXT_ALIGN_LEFT,
+          alignment=TextAlignment.LEFT,
           elide_right=True,
         )
 
