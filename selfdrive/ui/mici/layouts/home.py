@@ -15,33 +15,33 @@ from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.network import WifiManagerUI, WifiManager
 from openpilot.system.version import RELEASE_BRANCHES
 
-# Layout geometry tuned for comma 4 (536x240)
-PAD_X = 20
+# Layout geometry tuned for comma 4 (536x240, real-device driver-seat legibility)
+PAD_X = 16
 
-TOP_BAR_Y = 10
-TOP_BAR_H = 26
-CLOCK_FONT_SIZE = 20
-VERSION_FONT_SIZE = 15
-MAX_VERSION_W = 110
-ICON_H = 20
+TOP_BAR_Y = 8
+TOP_BAR_H = 38
+CLOCK_FONT_SIZE = 36
+ICON_H = 35
 ICON_SPACING = 12
-BADGE_FONT_SIZE = 13
-BADGE_HEIGHT = 24
+BADGE_FONT_SIZE = 27
+BADGE_HEIGHT = 38
 
-HERO_CENTER_Y = 112
-HERO_LOGO_SIZE = (384, 134)
+HERO_CENTER_Y = 110
+HERO_LOGO_SIZE = (370, 129)
 
-DIVIDER_Y = 186
-FOOTER_Y = 195
-FOOTER_H = 32
-BRANCH_FONT_SIZE = 14
-BRANCH_PILL_H = 24
-BRANCH_PILL_PAD_X = 10
-BRANCH_PILL_MIN_W = 48
-BRANCH_PILL_MAX_W = 136
-FOOTER_FONT_SIZE = 15
-IP_MAX_W = 160
-DOT_RADIUS = 4.0
+DIVIDER_Y = 174
+FOOTER_Y = 185
+FOOTER_H = 44
+BRANCH_FONT_SIZE = 31
+BRANCH_PILL_H = 43
+BRANCH_PILL_PAD_X = 11
+BRANCH_PILL_MIN_W = 64
+BRANCH_PILL_MAX_W = 190
+FOOTER_HASH_FONT_SIZE = 26
+FOOTER_HASH_MIN_FONT_SIZE = 21
+IP_FONT_SIZE = 33
+IP_MAX_W = 268
+DOT_RADIUS = 5.5
 
 # OLED dark moonlit theme colors (Option A)
 COLOR_CLOCK = rl.Color(244, 247, 252, 255)
@@ -172,8 +172,8 @@ class MiciHomeLayout(Widget):
     self._logo_tex = gui_app.texture("img_spinner_comma.png", HERO_LOGO_SIZE[0], HERO_LOGO_SIZE[1])
     self._settings_tex = gui_app.texture("icons_mici/settings.png", ICON_H, ICON_H)
     self._experimental_tex = gui_app.texture("icons_mici/experimental_mode.png", ICON_H, ICON_H)
-    self._mic_tex = gui_app.texture("icons_mici/microphone.png", 14, ICON_H)
-    self._network_icon = NetworkIcon((24, ICON_H))
+    self._mic_tex = gui_app.texture("icons_mici/microphone.png", max(1, round(ICON_H * 0.7)), ICON_H)
+    self._network_icon = NetworkIcon((max(1, round(ICON_H * 54 / 44)), ICON_H))
     self._glow_tex: rl.Texture | None = None
 
   def _get_glow_texture(self) -> rl.Texture:
@@ -273,7 +273,7 @@ class MiciHomeLayout(Widget):
     bar_h = TOP_BAR_H
     bar_cy = bar_y + bar_h / 2.0
 
-    # Left: 12-hour KST clock (without AM/PM) and optional version
+    # Left: 12-hour KST clock (large, clean driver-seat readability)
     clock_str = format_clock_12h(kst_now())
     clock_font = gui_app.font(FontWeight.SEMI_BOLD)
     clock_w = math.ceil(measure_text_cached(clock_font, clock_str, CLOCK_FONT_SIZE).x)
@@ -289,37 +289,7 @@ class MiciHomeLayout(Widget):
     )
     left_end = clock_x + clock_w
 
-    if self._version_text is not None and self._version_text[0]:
-      raw_ver = self._version_text[0].strip()
-      if raw_ver:
-        ver_str = raw_ver if raw_ver.lower().startswith("v") else f"v{raw_ver}"
-        ver_font = gui_app.font(FontWeight.MEDIUM)
-        sep_w = math.ceil(measure_text_cached(ver_font, "·", VERSION_FONT_SIZE).x)
-        sep_x = left_end + 8
-        gui_label(
-          rl.Rectangle(sep_x, bar_y, sep_w + 2, bar_h),
-          "·",
-          VERSION_FONT_SIZE,
-          COLOR_MUTED,
-          FontWeight.MEDIUM,
-          alignment=TextAlignment.LEFT,
-          elide_right=False,
-        )
-        ver_x = sep_x + sep_w + 8
-        ver_w = math.ceil(measure_text_cached(ver_font, ver_str, VERSION_FONT_SIZE).x)
-        draw_ver_w = min(ver_w + 1, MAX_VERSION_W)
-        gui_label(
-          rl.Rectangle(ver_x, bar_y, draw_ver_w, bar_h),
-          ver_str,
-          VERSION_FONT_SIZE,
-          COLOR_MUTED,
-          FontWeight.MEDIUM,
-          alignment=TextAlignment.LEFT,
-          elide_right=True,
-        )
-        left_end = ver_x + draw_ver_w
-
-    # Right: Compact status icons (drawn right-to-left)
+    # Right: Status icons (drawn right-to-left)
     cursor_x = rect.x + rect.width - PAD_X
 
     settings_x = cursor_x - self._settings_tex.width
@@ -353,7 +323,7 @@ class MiciHomeLayout(Widget):
     # Center: Single external accelerator badge (eGPU or Jetson)
     ext_badge = select_external_badge()
     badge_min_x = left_end + 10
-    badge_max_x = icons_left - 12
+    badge_max_x = icons_left - 10
     avail_w = badge_max_x - badge_min_x
     badge_y = bar_cy - BADGE_HEIGHT / 2.0
 
@@ -391,40 +361,40 @@ class MiciHomeLayout(Widget):
     is_online = bool(self._ip_address and self._ip_address != "Offline")
     dot_color = COLOR_DOT_ONLINE if is_online else COLOR_DOT_OFFLINE
     ip_color = COLOR_IP_ONLINE if is_online else COLOR_IP_OFFLINE
-    ip_font = gui_app.font(FontWeight.MEDIUM)
-    ip_w = min(math.ceil(measure_text_cached(ip_font, self._ip_address, FOOTER_FONT_SIZE).x) + 1, IP_MAX_W)
+    ip_font = gui_app.font(FontWeight.SEMI_BOLD)
+    ip_w = min(math.ceil(measure_text_cached(ip_font, self._ip_address, IP_FONT_SIZE).x) + 2, IP_MAX_W)
     ip_x = rect.x + rect.width - PAD_X - ip_w
     gui_label(
       rl.Rectangle(ip_x, footer_y, ip_w, footer_h),
       self._ip_address,
-      FOOTER_FONT_SIZE,
+      IP_FONT_SIZE,
       ip_color,
-      FontWeight.MEDIUM,
+      FontWeight.SEMI_BOLD,
       alignment=TextAlignment.RIGHT,
       elide_right=True,
     )
     dot_cx = ip_x - 8 - DOT_RADIUS
     rl.draw_circle_v(rl.Vector2(dot_cx, footer_cy), DOT_RADIUS, dot_color)
-    right_limit = dot_cx - DOT_RADIUS - 12
+    right_limit = dot_cx - DOT_RADIUS - 10
 
-    # Left: Branch pill + date/commit hash
+    # Left: Branch pill + compact commit hash (auto-fits without crowding long IPs)
     if self._version_text is not None:
       release_branch = self._version_text[1] in RELEASE_BRANCHES
       branch_name = "release" if release_branch else self._version_text[1]
       commit_short = self._version_text[2]
       date_str = self._version_text[3]
-      date_text = date_str if release_branch else (f"{date_str} ({commit_short})" if date_str else f"({commit_short})")
+      meta_text = (date_str[5:] if len(date_str) >= 10 else date_str) if release_branch else commit_short
 
       pill_x = rect.x + PAD_X
       pill_y = footer_cy - BRANCH_PILL_H / 2.0
       branch_font = gui_app.font(FontWeight.SEMI_BOLD)
-      branch_w = math.ceil(measure_text_cached(branch_font, branch_name, BRANCH_FONT_SIZE).x) + 1
+      branch_w = math.ceil(measure_text_cached(branch_font, branch_name, BRANCH_FONT_SIZE).x) + 2
       max_pill_w = min(BRANCH_PILL_MAX_W, max(BRANCH_PILL_MIN_W, right_limit - pill_x))
       pill_w = min(max_pill_w, max(BRANCH_PILL_MIN_W, branch_w + 2 * BRANCH_PILL_PAD_X))
       pill_rect = rl.Rectangle(pill_x, pill_y, pill_w, BRANCH_PILL_H)
 
-      rl.draw_rectangle_rounded(pill_rect, 0.45, 8, COLOR_PILL_BG)
-      rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.45, 8, 1.0, COLOR_PILL_BORDER)
+      rl.draw_rectangle_rounded(pill_rect, 0.42, 8, COLOR_PILL_BG)
+      rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.42, 8, 1.5, COLOR_PILL_BORDER)
       gui_label(
         rl.Rectangle(pill_rect.x + BRANCH_PILL_PAD_X, pill_rect.y,
                      pill_rect.width - 2 * BRANCH_PILL_PAD_X, pill_rect.height),
@@ -436,18 +406,25 @@ class MiciHomeLayout(Widget):
         elide_right=True,
       )
 
-      date_x = pill_rect.x + pill_rect.width + 10
-      date_avail_w = right_limit - date_x
-      if date_text and date_avail_w > 24:
-        gui_label(
-          rl.Rectangle(date_x, footer_y, date_avail_w, footer_h),
-          date_text,
-          FOOTER_FONT_SIZE,
-          COLOR_DATE,
-          FontWeight.MEDIUM,
-          alignment=TextAlignment.LEFT,
-          elide_right=True,
-        )
+      meta_x = pill_rect.x + pill_rect.width + 10
+      meta_avail_w = right_limit - meta_x
+      if meta_text and meta_avail_w > 0:
+        meta_font = gui_app.font(FontWeight.MEDIUM)
+        chosen_size = None
+        for candidate_size in (FOOTER_HASH_FONT_SIZE, FOOTER_HASH_MIN_FONT_SIZE):
+          if math.ceil(measure_text_cached(meta_font, meta_text, candidate_size).x) + 1 <= meta_avail_w:
+            chosen_size = candidate_size
+            break
+        if chosen_size is not None:
+          gui_label(
+            rl.Rectangle(meta_x, footer_y, meta_avail_w, footer_h),
+            meta_text,
+            chosen_size,
+            COLOR_DATE,
+            FontWeight.MEDIUM,
+            alignment=TextAlignment.LEFT,
+            elide_right=False,
+          )
 
   def _render(self, _):
     rect = self._rect

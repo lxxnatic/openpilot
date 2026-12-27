@@ -1,13 +1,14 @@
 """LXXNATIC comma 4 (536x240) onroad HUD (NewUi 0 and 1).
 
 Selected via NewUi (no reboot required):
-- 0: Compact layout (bottom-right 29px wheel, bottom-center VTURN, bottom-left HOLD)
-- 1: Bold readable layout (large left column, bottom-left 55px wheel, bottom-center HOLD, bottom-right VTURN)
+- 0: Standard high-legibility layout (70px speed, 50px set speed/clock, bottom-right 70px wheel, bottom-center VTURN, bottom-left HOLD)
+- 1: Big-font high-legibility layout (90px speed, 50px set speed, 45px clock, bottom-left 70px wheel, bottom-center HOLD, bottom-right VTURN)
 
-Display-only presentation layer following the finalized studio specifications:
-Asta Sans typography, full-width 536x240 layout, monochrome white + sky-blue (#8ADAFF)
-+ warning yellow (#FCFF4D) palette, single top-center mutually-exclusive eGPU/jetSON badge,
-right-edge vertical confidence bar, bottom-center torque bar, and standalone steering wheel.
+Display-only presentation layer calibrated for the physical ~52mm comma 4 OLED:
+Asta Sans typography with crisp outline + drop shadow and subtle radial dark scrims for
+bright daylight readability, monochrome white + sky-blue (#8ADAFF) + warning yellow (#FCFF4D)
+palette, single top-center mutually-exclusive eGPU/jetSON badge, right-edge vertical
+confidence bar, bottom-center torque bar, and standalone steering wheel.
 """
 from __future__ import annotations
 
@@ -36,8 +37,8 @@ EXT_CODEPOINTS = tuple(range(0x20, 0x7F)) + (0x00B0, 0x00B7)
 
 # (weight, charset) -> (filename, base_px, codepoints)
 ASTA_FONT_SPECS = {
-  ("bold", "ascii"): ("AstaSans-Bold.ttf", 80, ASCII_CODEPOINTS),
-  ("semibold", "ascii"): ("AstaSans-SemiBold-Tnum.ttf", 48, ASCII_CODEPOINTS),
+  ("bold", "ascii"): ("AstaSans-Bold.ttf", 112, ASCII_CODEPOINTS),
+  ("semibold", "ascii"): ("AstaSans-SemiBold-Tnum.ttf", 64, ASCII_CODEPOINTS),
   ("medium", "ascii"): ("AstaSans-Medium.ttf", 36, ASCII_CODEPOINTS),
   # 103-glyph cuts lack U+00B0 (degree sign); route ° strings to the full cuts with a compact 97-glyph atlas.
   ("semibold", "ext"): ("AstaSans-SemiBold.ttf", 48, EXT_CODEPOINTS),
@@ -46,7 +47,7 @@ ASTA_FONT_SPECS = {
 
 # Exact palette from finalized comma 4 studio spec
 COLOR_TEXT = rl.Color(255, 255, 255, 255)        # #FFFFFF
-COLOR_MUTED = rl.Color(205, 214, 228, 255)       # #CDD6E4
+COLOR_MUTED = rl.Color(220, 230, 245, 255)       # #DCE6F5
 COLOR_ACCENT = rl.Color(138, 218, 255, 255)      # #8ADAFF
 COLOR_WARN = rl.Color(252, 255, 77, 255)         # #FCFF4D
 COLOR_HIGH = rl.Color(248, 113, 113, 255)        # #F87171
@@ -54,22 +55,26 @@ COLOR_ERROR = rl.Color(239, 68, 68, 255)         # #EF4444
 COLOR_ERROR_TEXT = rl.Color(252, 165, 165, 255)  # #FCA5A5
 
 EXT_BADGE_COLORS = {
-  "active": rl.Color(138, 218, 255, 240),
+  "active": rl.Color(138, 218, 255, 245),
   "ready": rl.Color(255, 255, 255, 240),
-  "loading": rl.Color(252, 255, 77, 240),
-  "not_compiled": rl.Color(252, 255, 77, 240),
-  "error": rl.Color(239, 68, 68, 240),
+  "loading": rl.Color(252, 255, 77, 245),
+  "not_compiled": rl.Color(252, 255, 77, 245),
+  "error": rl.Color(239, 68, 68, 245),
 }
 
 DRIVING_MODES = {
   1: ("ECO", COLOR_ACCENT),
   2: ("SAFE", COLOR_WARN),
-  3: ("NORM", rl.Color(255, 255, 255, 235)),
+  3: ("NORM", rl.Color(255, 255, 255, 240)),
   4: ("HIGH", COLOR_HIGH),
 }
 
 _ASCII_SET = frozenset(ASCII_CODEPOINTS)
 _EXT_SET = frozenset(EXT_CODEPOINTS)
+_OUTLINE_DIRS = tuple(
+  (math.cos(math.radians(deg)), math.sin(math.radians(deg)))
+  for deg in range(0, 360, 45)
+)
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,8 @@ class LxxnaticLayoutSpec:
   speed_y: float
   speed_size: float
   speed_left_margin: float
+  unit_size: float
+  unit_y_off: float
   gear_x: float
   gear_y: float
   gear_size: float
@@ -86,9 +93,11 @@ class LxxnaticLayoutSpec:
   set_speed_x: float
   set_speed_y: float
   set_speed_size: float
+  set_left_margin: float
   gap_x: float
   gap_y: float
   gap_scale: float
+  mode_inline_nav: bool
   mode_x: float
   mode_y: float
   mode_size: float
@@ -108,6 +117,14 @@ class LxxnaticLayoutSpec:
   debug_size: float
   debug_right_margin: float
   ext_max_bw_pad: float
+  egpu_size: float
+  egpu_h: float
+  egpu_y: float
+  conf_w: float
+  conf_h: float
+  conf_y: float
+  tbar_w: float
+  tbar_h: float
   vturn_centered: bool
   vturn_right_off: float
   vturn_y: float
@@ -119,38 +136,44 @@ class LxxnaticLayoutSpec:
   wheel_size: float
   ex_side: int  # -1 = left of wheel, +1 = right of wheel
   ex_h: float
+  scrim_alpha: float
+  stroke_width: float
 
 
 LXXNATIC_LAYOUT_1 = LxxnaticLayoutSpec(
   layout_id=1,
-  speed_x=28.0, speed_y=25.0, speed_size=30.0, speed_left_margin=6.0,
-  gear_x=59.0, gear_y=18.0, gear_size=11.0, gear_min_gap=10.0,
-  set_speed_x=28.0, set_speed_y=61.0, set_speed_size=15.0,
-  gap_x=29.0, gap_y=73.0, gap_scale=0.9,
-  mode_x=29.0, mode_y=85.0, mode_size=9.0,
-  nav_x=29.0, nav_y=97.0, nav_size=8.0,
-  hold_centered=False, hold_x=39.0, hold_y=226.0, hold_size=10.0,
-  clock_right_off=35.0, clock_y=17.0, clock_size=18.0, clock_right_margin=8.0,
-  debug_right_off=34.0, debug_y=40.0, debug_size=9.0, debug_right_margin=8.0,
-  ext_max_bw_pad=190.0,
-  vturn_centered=True, vturn_right_off=46.0, vturn_y=205.0, vturn_size=10.0, vturn_pill_h=18.0,
-  wheel_from_right=True, wheel_x_off=20.0, wheel_y_off=20.0, wheel_size=29.0, ex_side=-1, ex_h=26.0,
+  speed_x=62.0, speed_y=40.0, speed_size=70.0, speed_left_margin=18.0, unit_size=15.0, unit_y_off=34.0,
+  gear_x=134.0, gear_y=36.0, gear_size=44.0, gear_min_gap=12.0,
+  set_speed_x=54.0, set_speed_y=108.0, set_speed_size=50.0, set_left_margin=18.0,
+  gap_x=54.0, gap_y=139.0, gap_scale=1.8,
+  mode_inline_nav=True, mode_x=18.0, mode_y=166.0, mode_size=25.0, nav_x=96.0, nav_y=166.0, nav_size=25.0,
+  hold_centered=False, hold_x=58.0, hold_y=204.0, hold_size=32.0,
+  clock_right_off=66.0, clock_y=27.0, clock_size=50.0, clock_right_margin=18.0,
+  debug_right_off=66.0, debug_y=79.0, debug_size=24.0, debug_right_margin=18.0,
+  ext_max_bw_pad=220.0, egpu_size=22.0, egpu_h=34.0, egpu_y=22.0,
+  conf_w=6.0, conf_h=80.0, conf_y=152.0,
+  tbar_w=184.0, tbar_h=7.0,
+  vturn_centered=True, vturn_right_off=60.0, vturn_y=194.0, vturn_size=22.0, vturn_pill_h=32.0,
+  wheel_from_right=True, wheel_x_off=56.0, wheel_y_off=46.0, wheel_size=70.0, ex_side=-1, ex_h=36.0,
+  scrim_alpha=0.55, stroke_width=1.0,
 )
 
 LXXNATIC_LAYOUT_2 = LxxnaticLayoutSpec(
   layout_id=2,
-  speed_x=39.0, speed_y=39.0, speed_size=56.0, speed_left_margin=8.0,
-  gear_x=87.0, gear_y=28.0, gear_size=24.5, gear_min_gap=14.0,
-  set_speed_x=39.0, set_speed_y=100.0, set_speed_size=24.0,
-  gap_x=39.0, gap_y=120.0, gap_scale=1.5,
-  mode_x=39.0, mode_y=140.0, mode_size=17.0,
-  nav_x=39.0, nav_y=160.0, nav_size=15.0,
-  hold_centered=True, hold_x=0.0, hold_y=205.0, hold_size=20.5,
-  clock_right_off=40.0, clock_y=17.0, clock_size=25.5, clock_right_margin=6.0,
-  debug_right_off=40.0, debug_y=45.5, debug_size=13.5, debug_right_margin=12.0,
-  ext_max_bw_pad=230.0,
-  vturn_centered=False, vturn_right_off=46.0, vturn_y=221.0, vturn_size=15.5, vturn_pill_h=19.0,
-  wheel_from_right=False, wheel_x_off=39.0, wheel_y_off=35.0, wheel_size=55.0, ex_side=1, ex_h=34.0,
+  speed_x=72.0, speed_y=45.0, speed_size=90.0, speed_left_margin=14.0, unit_size=0.0, unit_y_off=0.0,
+  gear_x=142.0, gear_y=36.0, gear_size=40.0, gear_min_gap=10.0,
+  set_speed_x=56.0, set_speed_y=112.0, set_speed_size=50.0, set_left_margin=16.0,
+  gap_x=56.0, gap_y=143.0, gap_scale=2.0,
+  mode_inline_nav=False, mode_x=136.0, mode_y=108.0, mode_size=25.0, nav_x=136.0, nav_y=136.0, nav_size=24.0,
+  hold_centered=True, hold_x=0.0, hold_y=194.0, hold_size=35.0,
+  clock_right_off=74.0, clock_y=28.0, clock_size=45.0, clock_right_margin=18.0,
+  debug_right_off=70.0, debug_y=78.0, debug_size=22.0, debug_right_margin=18.0,
+  ext_max_bw_pad=220.0, egpu_size=25.0, egpu_h=37.0, egpu_y=23.0,
+  conf_w=6.5, conf_h=82.0, conf_y=144.0,
+  tbar_w=180.0, tbar_h=8.0,
+  vturn_centered=False, vturn_right_off=86.0, vturn_y=204.0, vturn_size=20.0, vturn_pill_h=30.0,
+  wheel_from_right=False, wheel_x_off=56.0, wheel_y_off=46.0, wheel_size=70.0, ex_side=1, ex_h=36.0,
+  scrim_alpha=0.58, stroke_width=1.0,
 )
 
 LXXNATIC_LAYOUTS = {
@@ -278,7 +301,8 @@ class AstaFontCache:
     return (trimmed.rstrip() + ellipsis) if trimmed else ellipsis
 
   def draw_centered(self, text: str, cx: float, cy: float, css_size: float, color: rl.Color,
-                    weight: str = "semibold", tracking_em: float = 0.0, shadow: bool = True) -> float:
+                    weight: str = "semibold", tracking_em: float = 0.0, shadow: bool = True,
+                    stroke: float = 0.0) -> float:
     if not text or color.a <= 0:
       return 0.0
     font, draw_size, spacing, is_asta = self._resolve(text, css_size, weight, tracking_em)
@@ -291,8 +315,14 @@ class AstaFontCache:
     x = cx - float(sz.x) * 0.5
     y = cy - float(sz.y) * 0.5
     if shadow:
-      sh_color = rl.Color(0, 0, 0, _clamp_byte(color.a * 0.65))
-      draw_fn(font, text, rl.Vector2(x, y + 1.2), draw_size, spacing, sh_color)
+      sh_alpha = 0.75 if stroke > 0.0 else 0.65
+      sh_y = 1.8 if stroke > 0.0 else 1.2
+      sh_color = rl.Color(0, 0, 0, _clamp_byte(color.a * sh_alpha))
+      draw_fn(font, text, rl.Vector2(x, y + sh_y), draw_size, spacing, sh_color)
+    if stroke > 0.0:
+      ol_color = rl.Color(0, 0, 0, _clamp_byte(color.a * 0.72))
+      for dx, dy in _OUTLINE_DIRS:
+        draw_fn(font, text, rl.Vector2(x + dx * stroke, y + dy * stroke), draw_size, spacing, ol_color)
     draw_fn(font, text, rl.Vector2(x, y), draw_size, spacing, color)
     return float(sz.x)
 
@@ -308,17 +338,66 @@ def get_asta_fonts() -> AstaFontCache:
 
 
 class LxxnaticHud:
-  """Renderer for LXXNATIC comma 4 (536x240) driving HUD: NewUi 0 = compact (1), NewUi 1 = bold readable (2)."""
+  """Renderer for LXXNATIC comma 4 (536x240) driving HUD: NewUi 0 = standard (1), NewUi 1 = big font (2)."""
 
   def __init__(self) -> None:
     fps = getattr(gui_app, "target_fps", 20) or 20
     self._confidence_filter = FirstOrderFilter(0.0, 0.5, 1.0 / fps)
     self._fonts = get_asta_fonts()
+    self._scrim_tex: rl.Texture | None = None
+    self._scrim_init_done = False
 
   @staticmethod
   def _layout() -> LxxnaticLayoutSpec:
     layout_id = getattr(ui_state, "lxxnatic_ui_layout", 1)
     return LXXNATIC_LAYOUTS.get(layout_id, LXXNATIC_LAYOUT_1)
+
+  def _get_scrim_texture(self) -> rl.Texture | None:
+    if self._scrim_init_done:
+      return self._scrim_tex
+    self._scrim_init_done = True
+    gen_grad = getattr(rl, "gen_image_gradient_radial", None)
+    load_tex = getattr(rl, "load_texture_from_image", None)
+    unload_img = getattr(rl, "unload_image", None)
+    if gen_grad is None or load_tex is None:
+      return None
+    try:
+      img = gen_grad(128, 128, 0.15, rl.WHITE, rl.Color(255, 255, 255, 0))
+      tex = load_tex(img)
+      if unload_img is not None:
+        unload_img(img)
+      if int(getattr(tex, "id", 0)) > 0:
+        self._scrim_tex = tex
+    except Exception:
+      self._scrim_tex = None
+    return self._scrim_tex
+
+  def _draw_scrim_ellipse(self, cx: float, cy: float, rx: float, ry: float, alpha: float) -> None:
+    if alpha <= 0.0:
+      return
+    tex = self._get_scrim_texture()
+    if tex is None:
+      return
+    tint = rl.Color(0, 0, 0, _clamp_byte(alpha * 255.0))
+    rl.draw_texture_pro(
+      tex,
+      rl.Rectangle(0, 0, tex.width, tex.height),
+      rl.Rectangle(cx - rx, cy - ry, rx * 2.0, ry * 2.0),
+      rl.Vector2(0, 0),
+      0.0,
+      tint,
+    )
+
+  def _draw_scrims(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
+    alpha = lay.scrim_alpha
+    if alpha <= 0.0:
+      return
+    # Soft dark radial scrims behind text/wheel clusters for midday bright-road readability
+    self._draw_scrim_ellipse(rect.x + 92.0, rect.y + 118.0, 156.0, 146.0, alpha)
+    self._draw_scrim_ellipse(rect.x + rect.width - 82.0, rect.y + 56.0, 114.0, 78.0, alpha * 0.88)
+    wcx = (rect.x + rect.width - lay.wheel_x_off) if lay.wheel_from_right else (rect.x + lay.wheel_x_off)
+    wcy = rect.y + rect.height - lay.wheel_y_off
+    self._draw_scrim_ellipse(wcx, wcy, 64.0, 58.0, alpha * 0.74)
 
   def _get_wheel_texture(self, critical: bool, fallback):
     attr = "_wheel_critical_tex" if critical else "_wheel_tex"
@@ -334,17 +413,18 @@ class LxxnaticHud:
 
   def draw_main(self, rect: rl.Rectangle, hud) -> None:
     lay = self._layout()
+    self._draw_scrims(rect, lay)
     self._draw_turn_signal(rect)
     self._draw_speed_and_gear(rect, hud, lay)
-    self._draw_set_speed(rect, hud, lay)
-    self._draw_gap_bars(rect, hud, lay)
-    self._draw_mode_and_nav(rect, lay)
+    set_cx, set_w = self._draw_set_speed(rect, hud, lay)
+    self._draw_gap_bars(rect, hud, lay, set_cx)
+    self._draw_mode_and_nav(rect, lay, set_cx + set_w * 0.5)
     self._draw_hold_badge(rect, lay)
     self._draw_clock(rect, lay)
     self._draw_debug_info(rect, lay)
-    self._draw_confidence_vbar(rect)
+    self._draw_confidence_vbar(rect, lay)
     self._draw_vturn_pill(rect, hud, lay)
-    self._draw_torque_bar(rect, hud)
+    self._draw_torque_bar(rect, hud, lay)
 
   def _draw_turn_signal(self, rect: rl.Rectangle) -> None:
     sm = ui_state.sm
@@ -372,30 +452,36 @@ class LxxnaticHud:
 
   def _draw_speed_and_gear(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
     speed_txt = str(int(round(hud.speed)))
-    sw, _ = self._fonts.measure(speed_txt, lay.speed_size, "bold", -0.015)
+    tracking = -0.045 if (lay.layout_id == 2 and len(speed_txt) >= 3) else -0.015
+    sw, _ = self._fonts.measure(speed_txt, lay.speed_size, "bold", tracking)
     speed_cx = max(rect.x + lay.speed_x, rect.x + lay.speed_left_margin + sw * 0.5)
     speed_cy = rect.y + lay.speed_y
-    self._fonts.draw_centered(speed_txt, speed_cx, speed_cy, lay.speed_size, COLOR_TEXT, "bold", -0.015)
+    self._fonts.draw_centered(speed_txt, speed_cx, speed_cy, lay.speed_size, COLOR_TEXT, "bold", tracking, stroke=lay.stroke_width)
 
-    unit_txt = "KM/H" if ui_state.is_metric else "MPH"
-    unit_sz = max(7.2, lay.speed_size * 0.24)
-    self._fonts.draw_centered(unit_txt, speed_cx, speed_cy + lay.speed_size * 0.58 + 3.0, unit_sz, COLOR_MUTED, "medium", 0.06, shadow=False)
+    if lay.unit_size > 0.0:
+      unit_txt = "KM/H" if ui_state.is_metric else "MPH"
+      self._fonts.draw_centered(unit_txt, speed_cx, speed_cy + lay.unit_y_off, lay.unit_size, COLOR_MUTED, "semibold", 0.05,
+                                stroke=max(0.0, lay.stroke_width * 0.75))
 
     gear_txt = hud._get_gear_text()
-    gear_cx = max(rect.x + lay.gear_x, speed_cx + sw * 0.5 + lay.gear_min_gap)
-    self._fonts.draw_centered(gear_txt, gear_cx, rect.y + lay.gear_y, lay.gear_size, COLOR_TEXT, "bold", 0.0)
+    gw, _ = self._fonts.measure(gear_txt, lay.gear_size, "bold", 0.0)
+    gear_cx = max(rect.x + lay.gear_x, speed_cx + sw * 0.5 + lay.gear_min_gap + gw * 0.5)
+    self._fonts.draw_centered(gear_txt, gear_cx, rect.y + lay.gear_y, lay.gear_size, COLOR_TEXT, "bold", 0.0, stroke=lay.stroke_width)
 
-  def _draw_set_speed(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
+  def _draw_set_speed(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> tuple[float, float]:
     if hud._engaged and hud.is_cruise_set:
       val = hud.set_speed * (1.0 if ui_state.is_metric else KM_TO_MILE)
       txt = str(int(round(val)))
       color = COLOR_ACCENT
     else:
       txt = "--"
-      color = rl.Color(205, 214, 228, 175)
-    self._fonts.draw_centered(txt, rect.x + lay.set_speed_x, rect.y + lay.set_speed_y, lay.set_speed_size, color, "bold", 0.01)
+      color = rl.Color(205, 214, 228, 195)
+    tw, _ = self._fonts.measure(txt, lay.set_speed_size, "bold", 0.01)
+    set_cx = max(rect.x + lay.set_speed_x, rect.x + lay.set_left_margin + tw * 0.5)
+    self._fonts.draw_centered(txt, set_cx, rect.y + lay.set_speed_y, lay.set_speed_size, color, "bold", 0.01, stroke=lay.stroke_width)
+    return set_cx, tw
 
-  def _draw_gap_bars(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
+  def _draw_gap_bars(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec, center_x: float) -> None:
     raw_gap = hud._get_cruise_gap()
     level = raw_gap if 1 <= raw_gap <= 4 else 2
     scale = lay.gap_scale
@@ -403,14 +489,18 @@ class LxxnaticHud:
     bh = 4.6 * scale
     gp = 2.6 * scale
     total_w = bw * 4 + gp * 3
-    sx = rect.x + lay.gap_x - total_w * 0.5
+    sx = center_x - total_w * 0.5
     sy = rect.y + lay.gap_y - bh * 0.5
     roundness = min(1.0, 4.0 / bh)
-    unfilled = rl.Color(255, 255, 255, 64)
+    unfilled = rl.Color(255, 255, 255, 86)
+    backing = rl.Color(0, 0, 0, 125)
     for i in range(4):
-      rl.draw_rectangle_rounded(rl.Rectangle(sx + i * (bw + gp), sy, bw, bh), roundness, 6, COLOR_ACCENT if i < level else unfilled)
+      bx = sx + i * (bw + gp)
+      if lay.scrim_alpha > 0.0:
+        rl.draw_rectangle_rounded(rl.Rectangle(bx - 1.0, sy - 1.0, bw + 2.0, bh + 2.0), roundness, 6, backing)
+      rl.draw_rectangle_rounded(rl.Rectangle(bx, sy, bw, bh), roundness, 6, COLOR_ACCENT if i < level else unfilled)
 
-  def _draw_mode_and_nav(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
+  def _draw_mode_and_nav(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec, set_right: float) -> None:
     sm = ui_state.sm
     mode_val = 0
     try:
@@ -418,16 +508,37 @@ class LxxnaticHud:
     except Exception:
       mode_val = 0
     entry = DRIVING_MODES.get(mode_val)
-    if entry is not None:
-      mode_text, mode_color = entry
-      self._fonts.draw_centered(mode_text, rect.x + lay.mode_x, rect.y + lay.mode_y, lay.mode_size, mode_color, "semibold", 0.05)
 
     try:
       active_carrot = int(sm["carrotMan"].activeCarrot)
     except Exception:
       active_carrot = 0
-    if active_carrot >= 2:
-      self._fonts.draw_centered("NAV", rect.x + lay.nav_x, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.05)
+    show_nav = active_carrot >= 2
+    sub_stroke = max(0.0, lay.stroke_width * 0.85)
+
+    if lay.mode_inline_nav:
+      cursor_x = rect.x + lay.mode_x
+      if entry is not None:
+        mode_text, mode_color = entry
+        mw, _ = self._fonts.measure(mode_text, lay.mode_size, "semibold", 0.04)
+        self._fonts.draw_centered(mode_text, cursor_x + mw * 0.5, rect.y + lay.mode_y, lay.mode_size, mode_color, "semibold", 0.04,
+                                  stroke=sub_stroke)
+        cursor_x += mw + 12.0
+      if show_nav:
+        nw, _ = self._fonts.measure("NAV", lay.nav_size, "semibold", 0.04)
+        self._fonts.draw_centered("NAV", cursor_x + nw * 0.5, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04,
+                                  stroke=sub_stroke)
+    else:
+      mw = self._fonts.measure(entry[0], lay.mode_size, "semibold", 0.04)[0] if entry is not None else 0.0
+      nw = self._fonts.measure("NAV", lay.nav_size, "semibold", 0.04)[0] if show_nav else 0.0
+      col_left = max(rect.x + 112.0, set_right + 12.0)
+      col_w = max(mw, nw)
+      col_cx = max(rect.x + lay.mode_x, col_left + col_w * 0.5)
+      if entry is not None:
+        mode_text, mode_color = entry
+        self._fonts.draw_centered(mode_text, col_cx, rect.y + lay.mode_y, lay.mode_size, mode_color, "semibold", 0.04, stroke=sub_stroke)
+      if show_nav:
+        self._fonts.draw_centered("NAV", col_cx, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04, stroke=sub_stroke)
 
   def _draw_hold_badge(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
     sm = ui_state.sm
@@ -440,9 +551,19 @@ class LxxnaticHud:
       txt, color = "SOFT HOLD", COLOR_ACCENT
     else:
       return
-    hw, _ = self._fonts.measure(txt, lay.hold_size, "bold", 0.05)
-    hold_cx = rect.x + rect.width * 0.5 if lay.hold_centered else max(rect.x + lay.hold_x, rect.x + 8.0 + hw * 0.5)
-    self._fonts.draw_centered(txt, hold_cx, rect.y + lay.hold_y, lay.hold_size, color, "bold", 0.05)
+    hold_size = lay.hold_size
+    hw, _ = self._fonts.measure(txt, hold_size, "bold", 0.04)
+    if lay.hold_centered:
+      hold_cx = rect.x + rect.width * 0.5
+    else:
+      # Fit inside bottom-left region without colliding with the bottom-center torque bar
+      torque_left = rect.x + rect.width * 0.5 - lay.tbar_w * 0.5
+      max_w = max(60.0, torque_left - 10.0 - (rect.x + 18.0))
+      if hw > max_w and hw > 0.0:
+        hold_size = max(18.0, hold_size * (max_w / hw))
+        hw, _ = self._fonts.measure(txt, hold_size, "bold", 0.04)
+      hold_cx = max(rect.x + lay.hold_x, rect.x + 18.0 + hw * 0.5)
+    self._fonts.draw_centered(txt, hold_cx, rect.y + lay.hold_y, hold_size, color, "bold", 0.04, stroke=lay.stroke_width)
 
   def _draw_clock(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
     try:
@@ -455,7 +576,7 @@ class LxxnaticHud:
     txt = f"{now.hour % 12 or 12}:{now.minute:02d}"
     cw, _ = self._fonts.measure(txt, lay.clock_size, "semibold", 0.02)
     clock_cx = min(rect.x + rect.width - lay.clock_right_off, rect.x + rect.width - lay.clock_right_margin - cw * 0.5)
-    self._fonts.draw_centered(txt, clock_cx, rect.y + lay.clock_y, lay.clock_size, COLOR_TEXT, "semibold", 0.02)
+    self._fonts.draw_centered(txt, clock_cx, rect.y + lay.clock_y, lay.clock_size, COLOR_TEXT, "semibold", 0.02, stroke=lay.stroke_width)
 
   def _draw_debug_info(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
     sm = ui_state.sm
@@ -480,10 +601,11 @@ class LxxnaticHud:
     w1, _ = self._fonts.measure(cpu_txt, lay.debug_size, "medium", 0.02)
     w2, _ = self._fonts.measure(sr_txt, lay.debug_size, "medium", 0.02)
     dbg_cx = min(rect.x + rect.width - lay.debug_right_off, rect.x + rect.width - lay.debug_right_margin - max(w1, w2) * 0.5)
-    gap = lay.debug_size * 1.25
+    gap = lay.debug_size * 1.16
     cy = rect.y + lay.debug_y
-    self._fonts.draw_centered(cpu_txt, dbg_cx, cy - gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02)
-    self._fonts.draw_centered(sr_txt, dbg_cx, cy + gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02)
+    sub_stroke = max(0.0, lay.stroke_width * 0.8)
+    self._fonts.draw_centered(cpu_txt, dbg_cx, cy - gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
+    self._fonts.draw_centered(sr_txt, dbg_cx, cy + gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
 
   def _update_confidence(self) -> float:
     if ui_state.status == UIStatus.DISENGAGED:
@@ -500,13 +622,15 @@ class LxxnaticHud:
       self._confidence_filter.update(raw)
     return max(0.0, min(1.0, float(self._confidence_filter.x)))
 
-  def _draw_confidence_vbar(self, rect: rl.Rectangle) -> None:
+  def _draw_confidence_vbar(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
     pct = self._update_confidence()
-    bw = 4.2
-    bh = 132.0
+    bw = lay.conf_w
+    bh = lay.conf_h
     x0 = rect.x + rect.width - 11.0 - bw * 0.5
-    y0 = rect.y + 125.0 - bh * 0.5
-    rl.draw_rectangle_rounded(rl.Rectangle(x0, y0, bw, bh), 1.0, 6, rl.Color(255, 255, 255, 46))
+    y0 = rect.y + lay.conf_y - bh * 0.5
+    if lay.scrim_alpha > 0.0:
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 - 1.0, y0 - 1.0, bw + 2.0, bh + 2.0), 1.0, 6, rl.Color(0, 0, 0, 120))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0, y0, bw, bh), 1.0, 6, rl.Color(255, 255, 255, 68))
 
     fh = bh * pct
     if fh <= 1.0 or ui_state.status == UIStatus.DISENGAGED:
@@ -539,26 +663,31 @@ class LxxnaticHud:
     ov_speed = ov.speed_kph * (1.0 if ui_state.is_metric else KM_TO_MILE)
     txt = f"{ov.label.upper()} {int(round(ov_speed))}"
     accent = COLOR_ACCENT if ov.speed_color_mode == 1 else COLOR_WARN
-    font_sz = max(7.5, lay.vturn_size * 0.82)
+    font_sz = lay.vturn_size
     tw, _ = self._fonts.measure(txt, font_sz, "semibold", 0.03)
-    bw = tw + 14.0
+    bw = tw + 18.0
     bh = lay.vturn_pill_h
-    cx = rect.x + rect.width * 0.5 if lay.vturn_centered else min(rect.x + rect.width - lay.vturn_right_off, rect.x + rect.width - 8.0 - bw * 0.5)
+    if lay.vturn_centered:
+      cx = rect.x + rect.width * 0.5
+    else:
+      cx = min(rect.x + rect.width - lay.vturn_right_off, rect.x + rect.width - 20.0 - bw * 0.5)
     cy = rect.y + lay.vturn_y
     pill = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
-    roundness = min(1.0, 12.0 / bh)
-    rl.draw_rectangle_rounded(pill, roundness, 8, rl.Color(accent.r, accent.g, accent.b, 33))
-    rl.draw_rectangle_rounded_lines_ex(pill, roundness, 8, 1.0, rl.Color(accent.r, accent.g, accent.b, 224))
+    roundness = min(1.0, 14.0 / bh)
+    rl.draw_rectangle_rounded(pill, roundness, 8, rl.Color(0, 0, 0, 178))
+    rl.draw_rectangle_rounded_lines_ex(pill, roundness, 8, 1.6, rl.Color(accent.r, accent.g, accent.b, 240))
     self._fonts.draw_centered(txt, cx, cy + 0.3, font_sz, accent, "semibold", 0.03, shadow=False)
 
-  def _draw_torque_bar(self, rect: rl.Rectangle, hud) -> None:
+  def _draw_torque_bar(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
     cx = rect.x + rect.width * 0.5
     cy = rect.y + 224.0
-    bar_w = 200.0
-    bar_h = 5.0
+    bar_w = lay.tbar_w
+    bar_h = lay.tbar_h
     x0 = cx - bar_w * 0.5
     y0 = cy - bar_h * 0.5
-    rl.draw_rectangle_rounded(rl.Rectangle(x0, y0, bar_w, bar_h), 1.0, 6, rl.Color(255, 255, 255, 61))
+    if lay.scrim_alpha > 0.0:
+      rl.draw_rectangle_rounded(rl.Rectangle(x0 - 1.0, y0 - 1.0, bar_w + 2.0, bar_h + 2.0), 1.0, 6, rl.Color(0, 0, 0, 125))
+    rl.draw_rectangle_rounded(rl.Rectangle(x0, y0, bar_w, bar_h), 1.0, 6, rl.Color(255, 255, 255, 76))
     if getattr(ui_state, "lat_active", False):
       t_val = max(-1.0, min(1.0, float(hud._torque_filter.x)))
       if abs(t_val) > 0.005:
@@ -566,7 +695,7 @@ class LxxnaticHud:
         fx = cx if t_val >= 0.0 else cx - fw
         fill_col = COLOR_WARN if abs(t_val) > 0.75 else COLOR_ACCENT
         rl.draw_rectangle_rounded(rl.Rectangle(fx, y0, fw, bar_h), 1.0, 6, fill_col)
-    rl.draw_rectangle_rec(rl.Rectangle(cx - 0.7, y0 - 2.2, 1.4, bar_h + 4.4), COLOR_TEXT)
+    rl.draw_rectangle_rec(rl.Rectangle(cx - 0.8, y0 - 2.2, 1.6, bar_h + 4.4), COLOR_TEXT)
 
   def draw_wheel(self, rect: rl.Rectangle, hud) -> None:
     lay = self._layout()
@@ -613,18 +742,18 @@ class LxxnaticHud:
     if not text or border_col is None:
       return None
     text_col = COLOR_ERROR_TEXT if state == "error" else COLOR_TEXT
-    font_sz = 11.0
-    pad_x = 10.0
-    max_bw = max(80.0, rect.width - lay.ext_max_bw_pad)
+    font_sz = lay.egpu_size
+    pad_x = 12.0
+    max_bw = max(90.0, rect.width - lay.ext_max_bw_pad)
     shown_text = self._fonts.elide(text, max_bw - pad_x * 2.0, font_sz, "semibold", 0.03)
     tw, _ = self._fonts.measure(shown_text, font_sz, "semibold", 0.03)
     bw = min(max_bw, tw + pad_x * 2.0)
-    bh = 22.0
+    bh = lay.egpu_h
     cx = rect.x + rect.width * 0.5
-    cy = rect.y + 18.0
+    cy = rect.y + lay.egpu_y
     badge_rect = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
-    rl.draw_rectangle_rounded(badge_rect, 1.0, 10, rl.Color(0, 0, 0, 199))
-    rl.draw_rectangle_rounded_lines_ex(badge_rect, 1.0, 10, 1.45, border_col)
+    rl.draw_rectangle_rounded(badge_rect, 1.0, 10, rl.Color(0, 0, 0, 202))
+    rl.draw_rectangle_rounded_lines_ex(badge_rect, 1.0, 10, 1.8, border_col)
     self._fonts.draw_centered(shown_text, cx, cy + 0.3, font_sz, text_col, "semibold", 0.03, shadow=False)
     return badge_rect
 
@@ -637,9 +766,10 @@ class LxxnaticHud:
     _status, source = select_external_badge_with_source()
     if source != "jetlink":
       return
+    lay = self._layout()
     w = min(240.0, max(80.0, rect.width - 180.0))
     h = 34.0
     x = rect.x + (rect.width - w) * 0.5
-    y = rect.y + 33.0
+    y = rect.y + lay.egpu_y + lay.egpu_h * 0.5 + 4.0
     since = getattr(ui_state, "jetlink_detail_since", 0.0)
     draw_jetlink_detail(detail, rl.Rectangle(x, y, w, h), 10, time.monotonic() - since)
