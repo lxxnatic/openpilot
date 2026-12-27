@@ -143,10 +143,21 @@ class SelfdriveD:
 
     # Remote access, maintenance and the optional display do not supply driving data.
     # Manager still logs their failures and restarts them.
-    self.ignored_processes = {'jetson_maintenance', 'comma_remote', 'carrot_cluster'}
+    self.ignored_processes = {'jetson_maintenance', 'comma_remote', 'carrot_cluster', 'jetlinkd'}
     # Some comma three with NVMe experience dropouts mid-drive that crash loggerd.
     if HARDWARE.get_device_type() == 'tici' and os.path.exists('/dev/nvme0'):
       self.ignored_processes.add('loggerd')
+
+    self.jetlink_hooks = None
+    self.jetlink_swaps = None
+    if HARDWARE.get_device_type() == 'mici' and self.params.get_bool("JetlinkUSB"):
+      try:
+        from openpilot import jetlink_adapter
+        self.jetlink_hooks = jetlink_adapter.hooks()
+        if self.jetlink_hooks is not None:
+          self.jetlink_swaps = self.jetlink_hooks.swap_events(DT_CTRL)
+      except Exception:
+        cloudlog.exception("JetLink swap events unavailable")
 
     # Determine startup event
     self.startup_event = EventName.startup #if build_metadata.openpilot.comma_remote and build_metadata.tested_channel else EventName.startupMaster
@@ -166,7 +177,7 @@ class SelfdriveD:
       self.events.add(EventName.dashcamMode, static=True)
 
   def _big_model_settling(self) -> bool:
-    """Allow modeld to settle after eGPU startup or runtime fallback."""
+    """Allow modeld to settle after eGPU or JetLink startup or runtime fallback."""
     loading = self.params.get_bool("UsbGpuLoading")
     active = self.params.get_bool("UsbGpuActive")
 
@@ -175,15 +186,26 @@ class SelfdriveD:
 
     self.big_model_loading = loading
     self.big_model_active = active
-    return loading or time.monotonic() < self.big_model_ready_t + 5.0
+    jetlink_settling = self.jetlink_swaps is not None and self.jetlink_swaps.settling
+    return loading or jetlink_settling or time.monotonic() < self.big_model_ready_t + 5.0
 
   def update_events(self, CS):
     """Compute onroadEvents from carState"""
 
     self.events.clear()
-    from openpilot.selfdrive.modeld.jetlink.link import fault_active
-    if fault_active():
-      self.events.add(EventName.commIssue)
+    if self.jetlink_swaps is not None and self.jetlink_hooks is not None:
+      valid = self.sm.alive['modelV2'] and self.sm.valid['modelV2']
+      cc = self.sm['carControl']
+      in_control = self.enabled or cc.enabled or cc.latActive or cc.longActive
+      rt = self.jetlink_hooks.runtime()
+      big = bool(valid and rt is not None and rt.active)
+      flags = self.jetlink_swaps.update(valid, big, in_control)
+      if flags.link_lost or flags.no_entry:
+        self.events.add(EventName.commIssue)
+    else:
+      from openpilot.selfdrive.modeld.jetlink.link import fault_active
+      if fault_active():
+        self.events.add(EventName.commIssue)
 
     if self.sm.frame % 10 == 0:
       self.internal_model_switching = self.params.get_bool("InternalModelSwitching")

@@ -155,3 +155,130 @@
     animation: none;
   }
 }
+
+.jetlink-card {
+  border-color: color-mix(in srgb, #74d7ff 38%, var(--md-outline-var));
+  background:
+    radial-gradient(circle at 12% 0%, rgba(116, 215, 255, 0.2), transparent 48%),
+    linear-gradient(135deg, color-mix(in srgb, var(--md-surface-container) 92%, #13283d), var(--md-surface-container));
+}
+
+.jetlink-card__icon {
+  color: #0b1824;
+  background: linear-gradient(145deg, #d7f4ff, #8adaff 58%, #48a8e8);
+  box-shadow: 0 7px 22px rgba(72, 168, 232, 0.3);
+}
+
+.jetlink-card__controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.jetlink-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-on-surface);
+  cursor: pointer;
+}
+
+.jetlink-card__toggle input {
+  width: 17px;
+  height: 17px;
+  accent-color: #68d5ff;
+}
+
+.jetlink-card__server {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #b8e8ff;
+  background: rgba(116, 215, 255, 0.14);
+}
+
+.jetlink-card__picker {
+  margin-top: 10px;
+}
+
+.jetlink-card__select-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--md-on-surface-var);
+}
+
+.jetlink-card__select-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.jetlink-card__select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(138, 218, 255, 0.28);
+  background: rgba(12, 20, 30, 0.65);
+  color: var(--md-on-surface);
+  font-size: 13px;
+}
+
+.jetlink-card__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.jetlink-card__stats > div {
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jetlink-card__stats span {
+  font-size: 10px;
+  color: var(--md-on-surface-var);
+}
+
+.jetlink-card__stats strong {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #e2f5ff;
+}
+
+.jetlink-card__wifi {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.jetlink-card__wifi-actions {
+  display: flex;
+  gap: 6px;
+}
+
+@media (max-width: 420px) {
+  .jetlink-card__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

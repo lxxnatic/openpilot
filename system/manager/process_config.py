@@ -1,11 +1,13 @@
 import os
+import sys
 import operator
 import platform
 import importlib.util
 
 from cereal import car
+from openpilot import jetlink_adapter
 from openpilot.common.params import Params
-from openpilot.system.hardware import PC, TICI
+from openpilot.system.hardware import HARDWARE, PC, TICI
 from openpilot.system.manager.parked_model import offroad_or_requested
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
@@ -118,8 +120,12 @@ procs = [
   # downloads and compiles the driving model selected in carrot web (internal_model.py): offroad, or in P when asked to
   PythonProcess("internal_model_manager", "selfdrive.modeld.internal_model_manager", offroad_or_requested, enabled=TICI,
                 exec_in_drive=True),
-  PythonProcess("jetlinkd", "selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
-  PythonProcess("jetson_maintenance", "selfdrive.carrot.jetson_maintenance", always_run, enabled=TICI, restart_if_crash=True),
+  NativeProcess(jetlink_adapter.OWNER, ".", [sys.executable, "-m", "openpilot.jetlink_adapter"],
+                jetlink_adapter.should_run, enabled=TICI and HARDWARE.get_device_type() == "mici"),
+  PythonProcess("jetlinkd", "selfdrive.modeld.jetlink.daemon", always_run,
+                enabled=TICI and HARDWARE.get_device_type() != "mici", restart_if_crash=True),
+  PythonProcess("jetson_maintenance", "selfdrive.carrot.jetson_maintenance", always_run,
+                enabled=TICI and HARDWARE.get_device_type() != "mici", restart_if_crash=True),
   PythonProcess("comma_remote", "selfdrive.carrot.comma_remote", enable_comma_remote, enabled=TICI, restart_if_crash=True),
   PythonProcess("dmonitoringmodeld", "selfdrive.modeld.dmonitoringmodeld", enable_dm, enabled=(WEBCAM or not PC),
                 exec_in_drive=True),

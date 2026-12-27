@@ -178,8 +178,12 @@ class UIState:
       return
     self._jetlink_update_time = now
     try:
-      badge, detail = read_jetlink_status()
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+      if self.params.get_bool("JetlinkUSB"):
+        from openpilot.jetlink_adapter import display_status as read_v3_jetlink_status
+        badge, detail = read_v3_jetlink_status(self.params)
+      else:
+        badge, detail = read_jetlink_status()
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, ImportError):
       # Optional accelerator diagnostics must not interrupt the driving UI.
       badge, detail = None, ''
     if (badge, detail) != (self.jetlink_badge, self.jetlink_detail):

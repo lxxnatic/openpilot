@@ -305,7 +305,11 @@ class HistoryReport:
 def internal_model_running(model, small_model) -> bool:
   """Whether the internal model produces this output: run directly, or by a Jetlink wrapper that is not using the
   Jetson right now."""
-  return model is small_model or (getattr(model, 'small', None) is small_model and not getattr(model, 'active', False))
+  if model is small_model:
+    return True
+  if getattr(model, '_small', None) is small_model:
+    return not getattr(model, 'chestnut', False)
+  return getattr(model, 'small', None) is small_model and not getattr(model, 'active', False)
 
 
 def main(demo=False):
@@ -337,6 +341,29 @@ def main(demo=False):
   params.put_bool("UsbGpuActive", False)
   if _present and (not _compiled or _startup_failed):
     queue_usbgpu_error_tmux(params, "USB present but eGPU model unavailable at startup")
+
+  # Prepare JetLink V3 before config_realtime_process so GPU init threads do not inherit SCHED_FIFO 54 on core 7.
+  link = None
+  link_prepared = False
+  park_monitor = None
+  is_mici = False
+  if not USBGPU and not demo and os.path.isfile('/AGNOS'):
+    try:
+      from openpilot import jetlink_adapter
+      from openpilot.system.hardware import HARDWARE
+      is_mici = HARDWARE.get_device_type() == 'mici'
+      if is_mici:
+        park_monitor = jetlink_adapter.park.ParkMonitor()
+        if params.get_bool(jetlink_adapter.USB_KEY):
+          link = jetlink_adapter.hooks()
+          if link is not None:
+            link_prepared = bool(link.prepare(False))
+          if not link_prepared:
+            link = None
+    except Exception:
+      cloudlog.exception('JetLink V3 preparation unavailable; retaining internal model')
+      link = None
+      link_prepared = False
 
   config_realtime_process(7, 54)
 
@@ -437,8 +464,12 @@ def main(demo=False):
       cloudlog.exception("internal standby model warmup failed; it will warm up on first fallback use")
   if model is None:
     model = small_model
-  # Keep the existing eGPU selection unchanged. Jetlink only wraps the internal model.
-  if not USBGPU and os.path.isfile('/AGNOS'):
+  # Keep the existing eGPU selection unchanged. JetLink only wraps the internal model.
+  if link is not None and link_prepared:
+    model = link.attach(model, small_model, vipc_client_main.width, vipc_client_main.height)
+    if model is small_model:
+      link = None
+  elif not USBGPU and not is_mici and os.path.isfile('/AGNOS'):
     try:
       from openpilot.selfdrive.modeld.jetlink.model import JoiningModel
       model = JoiningModel(model, vipc_client_main.width, vipc_client_main.height)
@@ -502,239 +533,263 @@ def main(demo=False):
   vEgoStopping = params.get_float("VEgoStopping") * 0.01
   camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
   lat_delay_dynamic = lat_smooth_seconds
-  while True:
-    if frame_stop.requested:
-      cloudlog.warning("modeld stopping between frames: a driving model is being prepared in P")
-      if hasattr(model, 'finish'):
-        model.finish()
-      return
-    frame_stop.armed = hasattr(model, 'finish')
-    if frame_stop.armed:
-      model.on_failure = history_report.restart   # an eGPU model, also one that recovered during the drive
-    frame += 1
-    if frame % 100 == 0:
-      custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
-      lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
-      long_delay = params.get_float("LongActuatorDelay")*0.01
-      vEgoStopping = params.get_float("VEgoStopping") * 0.01
-      camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
-      # eGPU power follows ignition on the vehicle. Keep UI state current when
-      # the USB hub is connected or removed after modeld starts.
-      usbgpu_present_now = usbgpu_present()
-      params.put_bool_nonblocking("UsbGpuPresent", usbgpu_present_now)
-      if usbgpu_present_now:
-        params.put_bool_nonblocking("UsbGpuHardwareSeen", True)
+  try:
+    while True:
+      if frame_stop.requested:
+        cloudlog.warning("modeld stopping between frames: a driving model is being prepared in P")
+        if hasattr(model, 'finish'):
+          model.finish()
+        return
+      frame_stop.armed = hasattr(model, 'finish')
+      if frame_stop.armed:
+        model.on_failure = history_report.restart   # an eGPU model, also one that recovered during the drive
+      frame += 1
+      if frame % 100 == 0:
+        custom_lat_delay = params.get_float("SteerActuatorDelay") * 0.01
+        lat_smooth_seconds = params.get_float("LatSmoothSec") * 0.01
+        long_delay = params.get_float("LongActuatorDelay")*0.01
+        vEgoStopping = params.get_float("VEgoStopping") * 0.01
+        camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
+        # eGPU power follows ignition on the vehicle. Keep UI state current when
+        # the USB hub is connected or removed after modeld starts.
+        usbgpu_present_now = usbgpu_present()
+        params.put_bool_nonblocking("UsbGpuPresent", usbgpu_present_now)
+        if usbgpu_present_now:
+          params.put_bool_nonblocking("UsbGpuHardwareSeen", True)
 
-    # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
-    while meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
-      buf_main = vipc_client_main.recv()
-      meta_main = FrameMeta(vipc_client_main)
-      if buf_main is None:
-        break
-
-    if buf_main is None:
-      cloudlog.debug("vipc_client_main no frame")
-      continue
-
-    if use_extra_client:
-      # Keep receiving extra frames until frame id matches main camera
-      while True:
-        buf_extra = vipc_client_extra.recv()
-        meta_extra = FrameMeta(vipc_client_extra)
-        if buf_extra is None or meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
+      # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
+      while meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
+        buf_main = vipc_client_main.recv()
+        meta_main = FrameMeta(vipc_client_main)
+        if buf_main is None:
           break
 
-      if buf_extra is None:
-        cloudlog.debug("vipc_client_extra no frame")
+      if buf_main is None:
+        cloudlog.debug("vipc_client_main no frame")
         continue
 
-      if abs(meta_main.timestamp_sof - meta_extra.timestamp_sof) > 10000000:
-        cloudlog.error(f"frames out of sync! main: {meta_main.frame_id} ({meta_main.timestamp_sof / 1e9:.5f}),\
-                         extra: {meta_extra.frame_id} ({meta_extra.timestamp_sof / 1e9:.5f})")
+      if use_extra_client:
+        # Keep receiving extra frames until frame id matches main camera
+        while True:
+          buf_extra = vipc_client_extra.recv()
+          meta_extra = FrameMeta(vipc_client_extra)
+          if buf_extra is None or meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
+            break
 
-    else:
-      # Use single camera
-      buf_extra = buf_main
-      meta_extra = meta_main
+        if buf_extra is None:
+          cloudlog.debug("vipc_client_extra no frame")
+          continue
 
-    sm.update(0)
-    desire = DH.desire
-    is_rhd = sm["driverMonitoringState"].isRHD
-    frame_id = sm["roadCameraState"].frameId
-    v_ego = max(sm["carState"].vEgo, 0.)
-    #lat_delay = sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    if sm.updated["liveCalibration"] and sm.seen['roadCameraState'] and sm.seen['deviceState']:
-      device_from_calib_euler = np.array(sm["liveCalibration"].rpyCalib, dtype=np.float32)
+        if abs(meta_main.timestamp_sof - meta_extra.timestamp_sof) > 10000000:
+          cloudlog.error(f"frames out of sync! main: {meta_main.frame_id} ({meta_main.timestamp_sof / 1e9:.5f}),\
+                           extra: {meta_extra.frame_id} ({meta_extra.timestamp_sof / 1e9:.5f})")
 
-      calib_done = sm["liveCalibration"].calStatus == log.LiveCalibrationData.Status.calibrated
-      applied_yaw_trim_deg = camera_yaw_trim_deg if calib_done else 0.0
-
-      if applied_yaw_trim_deg != 0.0:
-        device_from_calib_euler[2] -= np.radians(applied_yaw_trim_deg)
-
-      dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['roadCameraState'].sensor))]
-      model_transform_main = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics if main_wide_camera else dc.fcam.intrinsics, False).astype(np.float32)
-      model_transform_extra = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics, True).astype(np.float32)
-      live_calib_seen = True
-
-    traffic_convention = np.zeros(2)
-    traffic_convention[int(is_rhd)] = 1
-
-    vec_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
-    if desire >= 0 and desire < ModelConstants.DESIRE_LEN:
-      vec_desire[desire] = 1
-
-    # tracked dropped frames
-    vipc_dropped_frames = max(0, meta_main.frame_id - last_vipc_frame_id - 1)
-    frames_dropped = frame_dropped_filter.update(min(vipc_dropped_frames, 10))
-    if run_count < 10: # let frame drops warm up
-      frame_dropped_filter.x = 0.
-      frames_dropped = 0.
-    run_count = run_count + 1
-
-    frame_drop_ratio = frames_dropped / (1 + frames_dropped)
-    prepare_only = vipc_dropped_frames > 0
-    if prepare_only:
-      cloudlog.error(f"skipping model eval. Dropped {vipc_dropped_frames} frames")
-
-    bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
-    transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
-    frame_delay = DT_MDL # compensate for time passed since the frame was captured: current_time - timestamp_eof is 50ms on average
-    action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
-    lat_action_t = lat_delay_dynamic + frame_delay + action_delay
-    long_action_t = long_delay + frame_delay + action_delay
-    inputs: dict[str, np.ndarray] = {
-      'desire_pulse': vec_desire,
-      'traffic_convention': traffic_convention,
-      'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
-    }
-
-    camera_ready = time.monotonic()
-    mt1 = time.perf_counter()
-    if hasattr(model, 'update'):
-      model.update(sm, meta_main)
-    # also before a warp-only frame: a native crash in the selected model's first warp counts as an unhealthy start
-    internal_health.attempt(internal_model_running(model, small_model))
-    try:
-      model_output = model.run(bufs, transforms, inputs, prepare_only)
-    except Exception as exc:
-      history_report.restart()   # first of all: the manager must not end its block on the history of a model that failed
-      if not params.get_bool("UsbGpuActive") or small_model is None:
-        # read after the run: a Jetlink wrapper hands back to the internal model inside run() when the Jetson fails
-        if internal_selected is not None and internal_model_running(model, small_model):
-          internal_model.record_runtime_failure(internal_selected)  # the restart then uses the stock model
-        raise
-      cloudlog.exception("eGPU model failed, falling back to internal GPU")
-      queue_usbgpu_error_tmux(params, "runtime model execution failed")
-      params.put_bool("UsbGpuActive", False)
-      params.put_bool("UsbGpuStartupFailed", True)
-      params.put_bool("UsbGpuLoading", False)
-      usbgpu_startup_pending = False
-      model = small_model
-      if internal_needs_reset:
-        model.reset()
-        internal_needs_reset = False
-      if egpu_recovery is not None:
-        try:
-          egpu_recovery.failed(exc)
-        except Exception:
-          cloudlog.exception('eGPU recovery could not be armed')
-          egpu_recovery = None
       else:
-        log_event('retry_stopped', reason='background recovery unavailable', retry=False, active_model='internal')
-      run_count = 0
-      # The failed USB wait can outlive this camera buffer by a second. Receive
-      # a fresh synchronized pair before running/publishing the internal model.
-      last_vipc_frame_id = meta_main.frame_id
-      continue
-    mt2 = time.perf_counter()
-    model_execution_time = mt2 - mt1
+        # Use single camera
+        buf_extra = buf_main
+        meta_extra = meta_main
 
-    if model_output is not None:
-      modelv2_send = messaging.new_message('modelV2')
-      drivingdata_send = messaging.new_message('drivingModelData')
-      posenet_send = messaging.new_message('cameraOdometry')
+      sm.update(0)
+      if park_monitor is not None:
+        pause = park_monitor.update(sm, params)
+        if link is not None and hasattr(model, 'pause_for_service'):
+          model.pause_for_service(pause)
+      desire = DH.desire
+      is_rhd = sm["driverMonitoringState"].isRHD
+      frame_id = sm["roadCameraState"].frameId
+      v_ego = max(sm["carState"].vEgo, 0.)
+      #lat_delay = sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+      if sm.updated["liveCalibration"] and sm.seen['roadCameraState'] and sm.seen['deviceState']:
+        device_from_calib_euler = np.array(sm["liveCalibration"].rpyCalib, dtype=np.float32)
 
-      lat_smooth_seconds_dynamic, y_std_1s, lat_smooth_extra = get_lat_smooth_seconds_dynamic(
-          model_output,
-          lat_smooth_seconds,
-        )
-      if custom_lat_delay > 0.0:
-        lat_delay_dynamic = custom_lat_delay + lat_smooth_seconds_dynamic
-      else:
-        lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
+        calib_done = sm["liveCalibration"].calStatus == log.LiveCalibrationData.Status.calibrated
+        applied_yaw_trim_deg = camera_yaw_trim_deg if calib_done else 0.0
 
-      action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
-      prev_action = action
-      model_output_valid = live_calib_seen and getattr(model, 'output_valid', True)
-      fill_model_msg(modelv2_send, model_output, action,
-                     publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
-                     frame_drop_ratio, meta_main.timestamp_eof, model_execution_time,
-                     model_output_valid)
+        if applied_yaw_trim_deg != 0.0:
+          device_from_calib_euler[2] -= np.radians(applied_yaw_trim_deg)
 
-      desire_state = modelv2_send.modelV2.meta.desireState
-      l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
-      r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
-      lane_change_prob = l_lane_change_prob + r_lane_change_prob
-      DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'])
-      modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
-      modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
-      modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot
-      drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
-      drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
+        dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['roadCameraState'].sensor))]
+        model_transform_main = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics if main_wide_camera else dc.fcam.intrinsics, False).astype(np.float32)
+        model_transform_extra = get_warp_matrix(device_from_calib_euler, dc.ecam.intrinsics, True).astype(np.float32)
+        live_calib_seen = True
 
-      modelv2_send.modelV2.meta.laneWidthLeft = float(DH.left.lane_width)
-      modelv2_send.modelV2.meta.laneWidthRight = float(DH.right.lane_width)
-      modelv2_send.modelV2.meta.distanceToRoadEdgeLeft = float(DH.left.dist_to_edge)
-      modelv2_send.modelV2.meta.distanceToRoadEdgeRight = float(DH.right.dist_to_edge)
-      modelv2_send.modelV2.meta.desire = DH.desire
-      modelv2_send.modelV2.meta.laneChangeProb = DH.lane_change_ll_prob
-      modelv2_send.modelV2.meta.modelTurnSpeed = float(DH.model_turn_speed)
-      modelv2_send.modelV2.meta.laneChangeAvailableLeft = DH.lane_change_available_left
-      modelv2_send.modelV2.meta.laneChangeAvailableRight = DH.lane_change_available_right
-      mt3 = time.perf_counter()
-      drivingdata_send.drivingModelData.modelExecutionTime = mt3 - mt1
+      traffic_convention = np.zeros(2)
+      traffic_convention[int(is_rhd)] = 1
 
-      fill_driving_model_data(drivingdata_send, modelv2_send)
-      fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof,
-                    model_output_valid)
-      # before the output is sent: the first one of another model must not go out under the full history of the one before
-      history_report.output(model_output_valid, (id(model), internal_model_running(model, small_model)))
-      pm.send('modelV2', modelv2_send)
-      pm.send('drivingModelData', drivingdata_send)
-      pm.send('cameraOdometry', posenet_send)
-      internal_health.publish(internal_model_running(model, small_model))
-      if usbgpu_startup_pending:
-        # Clear only after all first-frame outputs are on the bus so selfdrived
-        # cannot observe "ready" before modelV2 and its dependants can run.
+      vec_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
+      if desire >= 0 and desire < ModelConstants.DESIRE_LEN:
+        vec_desire[desire] = 1
+
+      # tracked dropped frames
+      vipc_dropped_frames = max(0, meta_main.frame_id - last_vipc_frame_id - 1)
+      frames_dropped = frame_dropped_filter.update(min(vipc_dropped_frames, 10))
+      if run_count < 10: # let frame drops warm up
+        frame_dropped_filter.x = 0.
+        frames_dropped = 0.
+      run_count = run_count + 1
+
+      frame_drop_ratio = frames_dropped / (1 + frames_dropped)
+      prepare_only = vipc_dropped_frames > 0
+      if prepare_only:
+        cloudlog.error(f"skipping model eval. Dropped {vipc_dropped_frames} frames")
+
+      bufs = {name: buf_extra if 'big' in name else buf_main for name in model.vision_input_names}
+      transforms = {name: model_transform_extra if 'big' in name else model_transform_main for name in model.vision_input_names}
+      frame_delay = DT_MDL # compensate for time passed since the frame was captured: current_time - timestamp_eof is 50ms on average
+      action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
+      lat_action_t = lat_delay_dynamic + frame_delay + action_delay
+      long_action_t = long_delay + frame_delay + action_delay
+      inputs: dict[str, np.ndarray] = {
+        'desire_pulse': vec_desire,
+        'traffic_convention': traffic_convention,
+        'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
+      }
+
+      camera_ready = time.monotonic()
+      mt1 = time.perf_counter()
+      if hasattr(model, 'update'):
+        model.update(sm, meta_main)
+      # also before a warp-only frame: a native crash in the selected model's first warp counts as an unhealthy start
+      internal_health.attempt(internal_model_running(model, small_model))
+      try:
+        if link is None:
+          model_output = model.run(bufs, transforms, inputs, prepare_only)
+        else:
+          model.frame_drop_ratio = frame_drop_ratio
+          # Advance local history after a camera gap without publishing a stale frame.
+          if prepare_only:
+            if not model.chestnut:
+              small_model.run(bufs, transforms, inputs, True)
+            model_output = None
+          else:
+            model_output = model.run(bufs, transforms, inputs, None)
+      except Exception as exc:
+        history_report.restart()   # first of all: the manager must not end its block on the history of a model that failed
+        if not params.get_bool("UsbGpuActive") or small_model is None:
+          # read after the run: a Jetlink wrapper hands back to the internal model inside run() when the Jetson fails
+          if internal_selected is not None and internal_model_running(model, small_model):
+            internal_model.record_runtime_failure(internal_selected)  # the restart then uses the stock model
+          raise
+        cloudlog.exception("eGPU model failed, falling back to internal GPU")
+        queue_usbgpu_error_tmux(params, "runtime model execution failed")
+        params.put_bool("UsbGpuActive", False)
+        params.put_bool("UsbGpuStartupFailed", True)
         params.put_bool("UsbGpuLoading", False)
         usbgpu_startup_pending = False
-        cloudlog.warning("eGPU first model output published; startup complete")
-        log_event('live_output_resumed', frame_id=meta_main.frame_id, active_model='eGPU')
-    last_vipc_frame_id = meta_main.frame_id
-    if egpu_recovery is not None and model is small_model:
+        model = small_model
+        if internal_needs_reset:
+          model.reset()
+          internal_needs_reset = False
+        if egpu_recovery is not None:
+          try:
+            egpu_recovery.failed(exc)
+          except Exception:
+            cloudlog.exception('eGPU recovery could not be armed')
+            egpu_recovery = None
+        else:
+          log_event('retry_stopped', reason='background recovery unavailable', retry=False, active_model='internal')
+        run_count = 0
+        # The failed USB wait can outlive this camera buffer by a second. Receive
+        # a fresh synchronized pair before running/publishing the internal model.
+        last_vipc_frame_id = meta_main.frame_id
+        continue
+      mt2 = time.perf_counter()
+      model_execution_time = mt2 - mt1
+      if link is not None and link.handed_over(model):
+        frame_dropped_filter.x = 0.
+        frame_drop_ratio = 0.
+
+      if model_output is not None:
+        modelv2_send = messaging.new_message('modelV2')
+        drivingdata_send = messaging.new_message('drivingModelData')
+        posenet_send = messaging.new_message('cameraOdometry')
+
+        lat_smooth_seconds_dynamic, y_std_1s, lat_smooth_extra = get_lat_smooth_seconds_dynamic(
+            model_output,
+            lat_smooth_seconds,
+          )
+        if custom_lat_delay > 0.0:
+          lat_delay_dynamic = custom_lat_delay + lat_smooth_seconds_dynamic
+        else:
+          lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
+
+        action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
+        prev_action = action
+        model_output_valid = live_calib_seen and getattr(model, 'output_valid', True)
+        fill_model_msg(modelv2_send, model_output, action,
+                       publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
+                       frame_drop_ratio, meta_main.timestamp_eof, model_execution_time,
+                       model_output_valid)
+
+        desire_state = modelv2_send.modelV2.meta.desireState
+        l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
+        r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
+        lane_change_prob = l_lane_change_prob + r_lane_change_prob
+        DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'])
+        modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
+        modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
+        modelv2_send.modelV2.meta.desireLog = DH.desireLog #carrot
+        drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
+        drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
+
+        modelv2_send.modelV2.meta.laneWidthLeft = float(DH.left.lane_width)
+        modelv2_send.modelV2.meta.laneWidthRight = float(DH.right.lane_width)
+        modelv2_send.modelV2.meta.distanceToRoadEdgeLeft = float(DH.left.dist_to_edge)
+        modelv2_send.modelV2.meta.distanceToRoadEdgeRight = float(DH.right.dist_to_edge)
+        modelv2_send.modelV2.meta.desire = DH.desire
+        modelv2_send.modelV2.meta.laneChangeProb = DH.lane_change_ll_prob
+        modelv2_send.modelV2.meta.modelTurnSpeed = float(DH.model_turn_speed)
+        modelv2_send.modelV2.meta.laneChangeAvailableLeft = DH.lane_change_available_left
+        modelv2_send.modelV2.meta.laneChangeAvailableRight = DH.lane_change_available_right
+        mt3 = time.perf_counter()
+        drivingdata_send.drivingModelData.modelExecutionTime = mt3 - mt1
+
+        fill_driving_model_data(drivingdata_send, modelv2_send)
+        fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, meta_main.timestamp_eof,
+                      model_output_valid)
+        # before the output is sent: the first one of another model must not go out under the full history of the one before
+        history_report.output(model_output_valid, (id(model), internal_model_running(model, small_model)))
+        pm.send('modelV2', modelv2_send)
+        pm.send('drivingModelData', drivingdata_send)
+        pm.send('cameraOdometry', posenet_send)
+        internal_health.publish(internal_model_running(model, small_model))
+        if usbgpu_startup_pending:
+          # Clear only after all first-frame outputs are on the bus so selfdrived
+          # cannot observe "ready" before modelV2 and its dependants can run.
+          params.put_bool("UsbGpuLoading", False)
+          usbgpu_startup_pending = False
+          cloudlog.warning("eGPU first model output published; startup complete")
+          log_event('live_output_resumed', frame_id=meta_main.frame_id, active_model='eGPU')
+      last_vipc_frame_id = meta_main.frame_id
+      if egpu_recovery is not None and model is small_model:
+        try:
+          # Observe actual publication and full post-camera work, not just a
+          # successful GPU call. Recovery never supplies a substitute prediction.
+          now = time.monotonic()
+          healthy_output = (model_output is not None and modelv2_send.valid and
+                            0 <= now - meta_main.timestamp_eof * 1e-9 < .15)
+          egpu_recovery.observe(healthy_output, now - camera_ready, vipc_dropped_frames)
+          recovered = egpu_recovery.tick(sm, params.get_bool('UsbGpuPresent'))
+          if recovered is not None:
+            model = recovered
+            internal_needs_reset = True
+            params.put_bool('UsbGpuStartupFailed', False)
+            params.put_bool('UsbGpuActive', True)
+            params.put_bool('UsbGpuLoading', True)
+            usbgpu_startup_pending = True
+            run_count = 0
+            cloudlog.warning('eGPU recovered; selected at the vehicle-state transition gate')
+        except Exception:
+          cloudlog.exception('eGPU recovery disabled; retaining internal model')
+          if egpu_recovery.task is not None:
+            egpu_recovery.task.cancel.set()
+          egpu_recovery = None
+  finally:
+    if link is not None and hasattr(model, 'close'):
       try:
-        # Observe actual publication and full post-camera work, not just a
-        # successful GPU call. Recovery never supplies a substitute prediction.
-        now = time.monotonic()
-        healthy_output = (model_output is not None and modelv2_send.valid and
-                          0 <= now - meta_main.timestamp_eof * 1e-9 < .15)
-        egpu_recovery.observe(healthy_output, now - camera_ready, vipc_dropped_frames)
-        recovered = egpu_recovery.tick(sm, params.get_bool('UsbGpuPresent'))
-        if recovered is not None:
-          model = recovered
-          internal_needs_reset = True
-          params.put_bool('UsbGpuStartupFailed', False)
-          params.put_bool('UsbGpuActive', True)
-          params.put_bool('UsbGpuLoading', True)
-          usbgpu_startup_pending = True
-          run_count = 0
-          cloudlog.warning('eGPU recovered; selected at the vehicle-state transition gate')
+        model.close()
       except Exception:
-        cloudlog.exception('eGPU recovery disabled; retaining internal model')
-        if egpu_recovery.task is not None:
-          egpu_recovery.task.cancel.set()
-        egpu_recovery = None
+        cloudlog.exception('JetLink close failed')
 
 
 if __name__ == "__main__":

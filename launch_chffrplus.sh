@@ -144,18 +144,20 @@ function invalidate_modeld_build_if_needed {
   local stamp_path="$DIR/selfdrive/modeld/models/.build_stamp"
   local tg_devices_path="$DIR/selfdrive/modeld/models/tg_input_devices.json"
   local driving_pkl_path="$DIR/selfdrive/modeld/models/driving_tinygrad.pkl"
+  local jetlink_warp_path="$DIR/selfdrive/modeld/models/jetlink_warp_1344x760_512x256.pkl"
   local old_stamp
 
-  MODEL_BUILD_STAMP_VALUE="$(git rev-parse HEAD:selfdrive/modeld HEAD:tinygrad_repo HEAD:common/file_chunker.py 2>/dev/null | tr '\n' ':')"
+  MODEL_BUILD_STAMP_VALUE="$(git rev-parse HEAD:selfdrive/modeld HEAD:tinygrad_repo HEAD:common/file_chunker.py HEAD:common/params_keys.h 2>/dev/null | tr '\n' ':')"
   if [ -z "$MODEL_BUILD_STAMP_VALUE" ]; then
     MODEL_BUILD_STAMP_VALUE="$(git rev-parse HEAD 2>/dev/null || true)"
   fi
 
   old_stamp="$(cat "$stamp_path" 2>/dev/null || true)"
-  if [ "$MODEL_BUILD_STAMP_VALUE" != "$old_stamp" ] || [ ! -f "$tg_devices_path" ] || { [ ! -f "$driving_pkl_path" ] && [ ! -f "$driving_pkl_path.chunkmanifest" ]; }; then
+  if [ "$MODEL_BUILD_STAMP_VALUE" != "$old_stamp" ] || [ ! -f "$tg_devices_path" ] || [ ! -f "$jetlink_warp_path" ] || { [ ! -f "$driving_pkl_path" ] && [ ! -f "$driving_pkl_path.chunkmanifest" ]; }; then
     echo "Model/tinygrad inputs changed, invalidating generated modeld artifacts."
     rm -f "$DIR"/selfdrive/modeld/models/*_tinygrad.pkl*
     rm -f "$DIR"/selfdrive/modeld/models/*_metadata.pkl
+    rm -f "$DIR"/selfdrive/modeld/models/jetlink_warp_*.pkl
     rm -f "$DIR"/selfdrive/modeld/models/tg_input_devices.json
     FORCE_REBUILD=1
   fi

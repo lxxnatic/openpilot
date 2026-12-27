@@ -492,6 +492,47 @@
           </div>
         </section>
 
+        <section id="jetlinkCard" class="egpu-model-card jetlink-card" hidden aria-live="polite">
+          <div class="egpu-model-card__icon jetlink-card__icon" aria-hidden="true">JL</div>
+          <div class="egpu-model-card__body">
+            <div class="egpu-model-card__heading">
+              <strong id="jetlinkTitle">Jetson · JetLink USB</strong>
+              <span id="jetlinkState" class="egpu-model-card__state">꺼짐</span>
+            </div>
+            <div class="jetlink-card__controls">
+              <label class="jetlink-card__toggle">
+                <input type="checkbox" id="jetlinkUsbToggle">
+                <span>JetLink USB (Orin Nano / NX)</span>
+              </label>
+              <span id="jetlinkServerBadge" class="jetlink-card__server" hidden></span>
+            </div>
+            <div id="jetlinkModelWrap" class="jetlink-card__picker" hidden>
+              <label class="jetlink-card__select-label" for="jetlinkModelSelect">빅모델 (ONNX)</label>
+              <div class="jetlink-card__select-row">
+                <select id="jetlinkModelSelect" class="internal-model-card__select jetlink-card__select" aria-label="JetLink ONNX model"></select>
+                <button id="btnJetlinkModelApply" class="btn egpu-model-card__action" type="button" disabled>적용</button>
+              </div>
+            </div>
+            <p id="jetlinkDetail" class="egpu-model-card__detail"></p>
+            <div id="jetlinkProgress" class="egpu-model-card__progress" hidden>
+              <div class="egpu-model-card__track"><span id="jetlinkProgressBar"></span></div>
+            </div>
+            <div id="jetlinkStats" class="jetlink-card__stats" hidden>
+              <div><span>온도</span><strong id="jetlinkStatTemp">—</strong></div>
+              <div><span>GPU</span><strong id="jetlinkStatGpu">—</strong></div>
+              <div><span>전력</span><strong id="jetlinkStatPower">—</strong></div>
+              <div><span>팬</span><strong id="jetlinkStatFan">—</strong></div>
+            </div>
+            <div id="jetlinkWifiRow" class="jetlink-card__wifi" hidden>
+              <span id="jetlinkWifiLabel" class="egpu-model-card__amount">Jetson Wi-Fi: 꺼짐</span>
+              <div class="jetlink-card__wifi-actions">
+                <button id="btnJetlinkWifiAction" class="btn egpu-model-card__action" type="button">젯슨 찾기</button>
+                <button id="btnJetlinkWifiStop" class="btn egpu-model-card__action" type="button" hidden>공유 중단</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section id="internalModelCard" class="egpu-model-card internal-model-card" hidden aria-live="polite">
           <div class="egpu-model-card__icon internal-model-card__icon" aria-hidden="true">AI</div>
           <div class="egpu-model-card__body">

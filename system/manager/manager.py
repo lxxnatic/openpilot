@@ -18,6 +18,7 @@ from openpilot.system.manager.parked_model import MODEL_PROCS, ParkedModel, mode
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
+from openpilot import jetlink_adapter
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.system.version import get_build_metadata
 from openpilot.system.hardware.hw import Paths
@@ -42,6 +43,7 @@ def manager_init() -> None:
   build_metadata = get_build_metadata()
 
   params = Params()
+  jetlink_adapter.migrate_jetlink_params(params)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
@@ -145,6 +147,7 @@ def manager_thread() -> None:
   sm = messaging.SubMaster(['deviceState', 'carParams', 'pandaStates', 'carState', 'selfdriveState', 'carControl'], poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
   parked_model = ParkedModel()
+  jetlink_selection = jetlink_adapter.DriveModelSelection()
 
   write_onroad_params(False, params)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
@@ -175,6 +178,11 @@ def manager_thread() -> None:
 
     started_prev = started
     ignition_prev = ignition
+
+    try:
+      jetlink_selection.update(params, started)
+    except Exception:
+      cloudlog.exception("Could not apply the requested Jetlink model")
 
     # In P, a driving model selected in carrot web may be prepared: the driving models then stop for a while, and nothing
     # may steer or engage from before that until the restarted modeld has a history (guard).

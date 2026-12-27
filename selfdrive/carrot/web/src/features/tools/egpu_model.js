@@ -110,10 +110,11 @@ function hostModelTitle(host) {
 }
 
 function render(status = lastStatus) {
+  globalThis.LxxnaticJetlink?.render?.(status);
   const card = document.getElementById("egpuModelCard");
   if (!card) return;
   lastStatus = status;
-  if (!status?.available && !status?.jetlink) {
+  if (!status?.available && (!status?.jetlink || status?.library?.orin_enabled === true)) {
     card.hidden = true;
     return;
   }
@@ -219,6 +220,7 @@ async function refresh() {
 }
 
 function init() {
+  globalThis.LxxnaticJetlink?.init?.();
   const button = document.getElementById("btnEgpuCompileRestart");
   if (button && button.dataset.bound !== "1") {
     button.dataset.bound = "1";

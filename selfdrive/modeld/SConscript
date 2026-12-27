@@ -113,6 +113,14 @@ script_files = [File(Dir("#selfdrive/modeld").File("get_model_metadata.py").absp
 cmd = f'{tg_flags} {mac_brew_string} python3 {Dir("#selfdrive/modeld").abspath}/get_model_metadata.py {fn}.onnx'
 lenv.Command(fn + "_metadata.pkl", [fn + ".onnx"] + tinygrad_files + script_files + [tg_devices_node], cmd)
 
+# The JetLink V3 client expects two packed six-plane images. Build comma 4 (mici) geometry.
+mici_cam_w, mici_cam_h = _os_fisheye.width, _os_fisheye.height
+jetlink_warp = File(f"models/jetlink_warp_{mici_cam_w}x{mici_cam_h}_{model_w}x{model_h}.pkl")
+jetlink_warp_script = File(f"{modeld_dir}/jetlink_warp.py")
+lenv.Command(jetlink_warp, tinygrad_files + compile_modeld_script + [jetlink_warp_script, tg_devices_node],
+             f'{tg_flags} WARP_DEV={tg_backend} {mac_brew_string} python3 {jetlink_warp_script.abspath} '
+             f'{jetlink_warp.abspath} {mici_cam_w}x{mici_cam_h} {model_w}x{model_h}')
+
 dm_w, dm_h = DM_INPUT_SIZE
 compile_dm_warp_script = [File(f"{modeld_dir}/compile_dm_warp.py")]
 for cam_w, cam_h in CAMERA_CONFIGS:

@@ -109,10 +109,69 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
   }
 
 
-async def api_status(_request: web.Request) -> web.Response:
+def jetlink_diagnostics() -> dict[str, Any] | None:
+  if not HAS_PARAMS or Params is None:
+    return None
+  try:
+    from openpilot.jetlink_adapter import diagnostics
+    return diagnostics()
+  except Exception:
+    return None
+
+
+def jetson_library() -> dict[str, Any]:
   from openpilot.selfdrive.modeld.model_library import status
+  result = status()
+  if HAS_PARAMS and Params is not None:
+    try:
+      from jetlink.spec import NAV_SHAS
+      from openpilot import jetlink_park
+      from openpilot.jetlink_adapter import PROGRESS_KEY, USB_KEY, adapter
+      from openpilot.jetlink_models import (available_models, effective_sha, model_groups,
+                                            requested_sha, selected_sha)
+      from openpilot.jetlink_update import server_status
+      params = Params()
+      active, requested = selected_sha(params), requested_sha(params)
+      effective_requested = effective_sha(params, requested) if requested is not None else None
+      next_model = effective_requested if effective_requested is not None and effective_requested != active else None
+      orin_models = [[sha, row[0], sha] for sha, row in available_models().items()]
+      orin_groups = [
+        {"group": group_name, "models": [{"sha": sha, "name": row[0], "size": row[1], "nav": sha in NAV_SHAS}
+                                         for sha, row in rows.items()]}
+        for group_name, rows in model_groups().items()
+      ]
+      editable = jetlink_park.editable(params)
+      enabled = params.get_bool(USB_KEY)
+      if enabled:
+        result["orin_server"] = server_status(adapter())
+      progress = params.get(PROGRESS_KEY) if editable and enabled else None
+      if isinstance(progress, dict) and progress.get("stage") in ("download", "upload", "build", "load"):
+        fraction = progress.get("frac")
+        if isinstance(fraction, (int, float)) and 0 <= fraction <= 1:
+          result["orin_progress"] = f"{progress['stage']} {int(100 * fraction)}%"
+          result["orin_progress_frac"] = round(fraction * 100.0, 1)
+          result["orin_progress_stage"] = progress["stage"]
+          result["orin_progress_msg"] = str(progress.get("msg") or "")
+      result.update(
+        orin_model=active,
+        orin_next_model=next_model,
+        orin_models=orin_models,
+        orin_groups=orin_groups,
+        orin_noo=sorted(NAV_SHAS),
+        orin_enabled=enabled,
+        orin_editable=editable,
+        orin_can_schedule=editable or params.get_bool("IsOnroad"),
+      )
+    except Exception:
+      pass
+  return result
+
+
+async def api_status(_request: web.Request) -> web.Response:
   payload = await asyncio.to_thread(build_status_payload)
-  return web.json_response({**payload, 'library': await asyncio.to_thread(status)})
+  jetlink = await asyncio.to_thread(jetlink_diagnostics)
+  library = await asyncio.to_thread(jetson_library)
+  return web.json_response({**payload, "jetlink": jetlink, "library": library})
 
 
 async def api_diagnostics(_request: web.Request) -> web.Response:
@@ -148,24 +207,112 @@ async def api_retry_verification(request: web.Request) -> web.Response:
 
 async def api_library(request: web.Request) -> web.Response:
   from openpilot.common import big_model_catalog as catalog
-  from openpilot.selfdrive.modeld import model_library as library
   try:
     body = await request.json()
     if not isinstance(body, dict) or set(body) != {'action', 'model'}:
       raise ValueError('invalid model action')
     action, key = body['action'], body['model']
-    if action != 'select' or not isinstance(key, str) or key not in catalog.available():
+    if action in ('orin', 'orin_usb'):
+      if not HAS_PARAMS or Params is None:
+        raise ValueError('JetLink settings are unavailable')
+      from openpilot import jetlink_park
+      from openpilot.jetlink_adapter import USB_KEY
+      from openpilot.jetlink_models import FAIRY, N16_KR8_SHA, N16_SHA, choose_model
+      params = Params()
+      if action == 'orin_usb' and isinstance(key, bool):
+        if not jetlink_park.editable(params):
+          raise ValueError('JetLink USB requires ignition off or a stationary car in Park')
+        params.put_bool(USB_KEY, key)
+        if key:
+          jetlink_park.request()
+      elif action == 'orin' and isinstance(key, str):
+        sha = {'default': FAIRY, 'n16': N16_SHA, 'n16-kr-v8': N16_KR8_SHA}.get(key, key)
+        if not choose_model(params, sha):
+          raise ValueError('Enable JetLink USB and select a listed model')
+      else:
+        raise ValueError('invalid JetLink setting')
+    elif action == 'select' and isinstance(key, str) and key in catalog.available():
+      await asyncio.to_thread(catalog.select, key)
+    else:
       raise ValueError('unknown model action')
-    await asyncio.to_thread(catalog.select, key)
-    return web.json_response({'ok': True, 'library': await asyncio.to_thread(library.status)})
+    return web.json_response({'ok': True, 'library': await asyncio.to_thread(jetson_library)})
   except (ValueError, OSError) as exc:
     return web.json_response({'ok': False, 'error': str(exc)}, status=409)
+
+
+def wifi_view(op) -> dict[str, Any]:
+  import re
+  from openpilot import jetlink_park, jetlink_wifi
+  from openpilot.jetlink_adapter import USB_KEY
+  config, status = jetlink_wifi.state(op)
+  trusted = bool(config.get("peer"))
+  stage = status.get("state")
+  if not config:
+    stage = "off"
+  elif stage not in jetlink_wifi.LABELS or (trusted and stage == "confirm"):
+    stage = "paired" if trusted else "search"
+  peer = config.get("peer") if trusted else status.get("peer") if stage == "confirm" else None
+  if not isinstance(peer, str) or not re.fullmatch("[0-9a-f]{64}", peer):
+    peer = None
+    if stage == "confirm":
+      stage = "failed"
+  enabled = op.get(USB_KEY) is True
+  editable = enabled and ((op.get("IsOffroad") is True and op.get("IsOnroad") is not True) or jetlink_park.in_park())
+  return {"enabled": enabled, "editable": editable, "state": stage, "trusted": trusted, "peer": peer}
+
+
+async def api_jetlink_wifi(request: web.Request) -> web.Response:
+  if not HAS_PARAMS:
+    raise web.HTTPServiceUnavailable()
+  from openpilot import jetlink_wifi
+  from openpilot.jetlink_adapter import adapter
+  headers = {"Cache-Control": "no-store"}
+  if request.method != "POST":
+    return web.json_response(wifi_view(adapter()), headers=headers)
+
+  if request.headers.get("Origin") != f"{request.scheme}://{request.host}" or request.headers.get("Sec-Fetch-Site") == "cross-site":
+    raise web.HTTPForbidden()
+  if request.content_type != "application/json":
+    raise web.HTTPUnsupportedMediaType()
+  if request.content_length is None or request.content_length > 1024:
+    raise web.HTTPBadRequest()
+  try:
+    body = await request.json()
+  except ValueError:
+    raise web.HTTPBadRequest() from None
+  if not isinstance(body, dict) or set(body) != {"action", "peer"} or body["action"] not in ("find", "trust", "sync", "stop"):
+    raise web.HTTPBadRequest()
+
+  op = adapter()
+  view = wifi_view(op)
+  action, peer = body["action"], body["peer"]
+  accepted = False
+  if view["editable"] and peer == view["peer"]:
+    if action == "find" and not view["trusted"] and peer is None:
+      accepted = jetlink_wifi.select(op)
+    elif action == "trust" and view["state"] == "confirm" and peer:
+      accepted = jetlink_wifi.select(op, peer)
+    elif action == "sync" and view["trusted"] and view["state"] != "different" and peer:
+      config, _ = jetlink_wifi.state(op)
+      accepted = config.get("peer") == peer and jetlink_wifi.retry(op, config)
+    elif action == "stop" and view["state"] != "off":
+      accepted = jetlink_wifi.select(op, "")
+  if not accepted:
+    return web.json_response({"ok": False, **wifi_view(op)}, status=409, headers=headers)
+  return web.json_response({"ok": True, **wifi_view(op)}, headers=headers)
 
 
 def maintain_library_once():
   from openpilot.selfdrive.modeld.model_library import reconcile_retired
   if HAS_PARAMS and Params is not None:
-    return reconcile_retired(Params())
+    params = Params()
+    result = reconcile_retired(params)
+    try:
+      from openpilot.jetlink_catalog import refresh
+      refresh(params)
+    except Exception:
+      pass
+    return result
   return []
 
 
@@ -192,3 +339,5 @@ def register(app: web.Application) -> None:
   app.router.add_post("/api/egpu/model/library", api_library)
   app.router.add_get("/api/egpu/model/diagnostics", api_diagnostics)
   app.router.add_post("/api/egpu/model/retry-verification", api_retry_verification)
+  app.router.add_get("/api/jetlink/wifi", api_jetlink_wifi)
+  app.router.add_post("/api/jetlink/wifi", api_jetlink_wifi)
