@@ -1,6 +1,4 @@
-"""NewUi=2 clock face: geometry against the reference design, hand angles, night switching, draw calls.
-
-Ported from WIP-FR 5325a288 (the sun height now lives in clock_face.py; a bool NewUi is the Carrot UI here)."""
+"""NewUi=2 LXXNATIC Lunar digital clock face: bezel geometry, formatting, palettes, night switching, draw calls."""
 import ast
 import importlib.util
 from datetime import UTC, datetime
@@ -11,77 +9,83 @@ import sys
 import pytest
 
 ONROAD = Path(__file__).parents[1] / 'onroad'
-REF_W, REF_H = 577, 276  # reference screenshot face size
-
-
-class SM(dict):
-  def __init__(self):
-    super().__init__(carState=NS(vEgo=62 / 3.6, vEgoCluster=0.0), carControl=NS(latActive=False))
-    self.alive = {'carState': True, 'carControl': True}
-    self.recv_frame = {'carState': 11, 'carControl': 11}
 
 
 @pytest.fixture
 def clock(monkeypatch):
   calls = []
-  ui = NS(started_frame=10, is_metric=True, sm=SM())
-  font = NS(recs=[NS(x=0, y=0, width=10, height=14)], glyphs=[NS(offsetX=0, offsetY=3, advanceX=11)], texture='font')
-  rl = NS(Color=lambda *c: tuple(c), Vector2=lambda x, y: (x, y), Rectangle=lambda *r: tuple(r), BLACK=(0, 0, 0, 255),
-          get_glyph_index=lambda _font, _cp: 0)
-  for name in ('draw_line_ex', 'draw_circle_v', 'draw_texture_pro', 'draw_rectangle_rec'):
+  ui = NS(started_frame=10, is_metric=True, sm={})
+  rl = NS(
+    Color=lambda *c: tuple(c),
+    Vector2=lambda x, y: (x, y),
+    Rectangle=lambda *r: tuple(r),
+    BLACK=(0, 0, 0, 255),
+    measure_text_ex=lambda _font, text, size, _spacing: NS(x=len(text) * size * 0.6, y=size),
+  )
+  for name in ('draw_rectangle_rec', 'draw_circle_gradient', 'draw_circle_v',
+               'draw_line_ex', 'draw_text_ex', 'begin_scissor_mode', 'end_scissor_mode'):
     setattr(rl, name, lambda *args, name=name: calls.append((name, *args)))
-  gui_app = NS(font=lambda *_: font, target_fps=20, texture=lambda path, w, h: NS(width=w, height=h, path=path))
+  gui_app = NS(font=lambda weight: f'font-{weight}', target_fps=20)
   monkeypatch.setitem(sys.modules, 'pyray', rl)
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.ui.ui_state', NS(ui_state=ui))
-  monkeypatch.setitem(sys.modules, 'openpilot.system.ui.lib.application', NS(gui_app=gui_app, FontWeight=NS(BOLD='bold')))
+  monkeypatch.setitem(sys.modules, 'openpilot.system.ui.lib.application',
+                      NS(gui_app=gui_app, FontWeight=NS(MEDIUM='medium', SEMI_BOLD='semibold', BOLD='bold')))
   spec = importlib.util.spec_from_file_location('_test_clock_face', ONROAD / 'clock_face.py')
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
   return NS(m=module, ui=ui, calls=calls)
 
 
-def norm(x, y):
-  return round(x / REF_W, 3), round(y / REF_H, 3)
+def _lines(calls):
+  return [c for c in calls if c[0] == 'draw_line_ex']
 
 
-def test_marks_follow_the_reference_design(clock):
-  marks = clock.m.dial_marks(REF_W, REF_H)
-  assert len(marks) == 60
-  assert sum(kind == 'hour' for *_, kind in marks) == 12
-  # Values measured from the reference screenshot (x of width, y of height, centre origin).
-  tol = 0.006
-  def close(point, expected):
-    return all(abs(a - b) <= tol for a, b in zip(norm(*point), expected, strict=True))
-  two = marks[10]   # 2 o'clock: long line between the inner and outer boxes
-  assert close(two[:2], (0.194, -0.234)) and close(two[2:4], (0.342, -0.414))
-  one = marks[5]
-  assert close(one[:2], (0.064, -0.234)) and close(one[2:4], (0.114, -0.414))
-  three = marks[15]
-  assert close(three[:2], (0.349, 0.0)) and close(three[2:4], (0.432, 0.0))
-  twelve = marks[0]  # only the short outer tick above the numeral
-  assert close(twelve[:2], (0.0, -0.359)) and close(twelve[2:4], (0.0, -0.414))
-  assert close(marks[7][2:4], (0.178, -0.414)) and close(marks[9][2:4], (0.272, -0.414))
-  assert close(marks[11][2:4], (0.432, -0.402))  # past the corner, the ray stops on the side
-  for minute in (1, 14, 29, 44, 59):
-    x0, y0, x1, y1, kind = marks[minute]
-    assert kind == 'minute'
-    assert max(abs(x1) / REF_W / 0.432, abs(y1) / REF_H / 0.414) == pytest.approx(1.0)
-    assert max(abs(x0) / REF_W / 0.405, abs(y0) / REF_H / 0.359) == pytest.approx(1.0)
+def _gradients(calls):
+  return [c for c in calls if c[0] == 'draw_circle_gradient']
 
 
-def test_marks_are_symmetric(clock):
-  marks = clock.m.dial_marks(536, 240)
-  for minute in range(1, 30):
-    a, b = marks[minute], marks[60 - minute]
-    assert a[0] == pytest.approx(-b[0]) and a[1] == pytest.approx(b[1]) and a[4] == b[4]
+def _circles(calls):
+  return [c for c in calls if c[0] == 'draw_circle_v']
 
 
-def test_hand_angles_sweep(clock):
-  hour, minute, second = clock.m.hand_angles(datetime(2026, 11, 17, 22, 10, 42), 0.3)
-  assert second == pytest.approx(42.3 * 6)
-  assert minute == pytest.approx((10 + 42.3 / 60) * 6)
-  assert hour == pytest.approx((10 + (10 + 42.3 / 60) / 60) * 30)
-  assert clock.m.hand_angles(datetime(2026, 1, 1, 12, 0, 0), 0.0) == (0.0, 0.0, 0.0)
+def _grouped_texts(calls):
+  """Group consecutive draw_text_ex calls sharing the same (y, size, color) into strings."""
+  groups = []
+  for c in calls:
+    if c[0] != 'draw_text_ex':
+      continue
+    _, _font, text, pos, size, _spacing, color = c
+    if groups and groups[-1]['y'] == pytest.approx(pos[1]) and groups[-1]['size'] == pytest.approx(size) and groups[-1]['color'] == color:
+      groups[-1]['text'] += text
+    else:
+      groups.append({'text': text, 'y': pos[1], 'size': size, 'color': color})
+  return [(g['text'], g['color']) for g in groups]
+
+
+def _kst_ts(year, month, day, hour, minute, second=0):
+  return datetime(year, month, day, hour, minute, second, tzinfo=UTC).timestamp() - 9 * 3600
+
+
+def test_format_12h_time_and_date(clock):
+  assert clock.m.format_12h_time(datetime(2026, 12, 26, 0, 5, 9)) == ('12', '05', '09', 'AM')
+  assert clock.m.format_12h_time(datetime(2026, 12, 26, 9, 42, 36)) == ('09', '42', '36', 'AM')
+  assert clock.m.format_12h_time(datetime(2026, 12, 26, 12, 0, 0)) == ('12', '00', '00', 'PM')
+  assert clock.m.format_12h_time(datetime(2026, 12, 26, 13, 42, 5)) == ('01', '42', '05', 'PM')
+  assert clock.m.format_date(datetime(2026, 12, 26, 9, 42, 36)) == '2026.12.26 SAT'
+
+
+def test_bezel_geometry_starts_top_center_clockwise(clock):
+  pts_q = clock.m.bezel_arc_points(6, 6, 524, 228, 34, 0.25, steps=30)
+  assert pts_q[0][0] == pytest.approx(268.0) and pts_q[0][1] == pytest.approx(6.0)
+  assert pts_q[-1][0] > 268.0
+
+  pts_h = clock.m.bezel_arc_points(6, 6, 524, 228, 34, 0.5, steps=60)
+  assert pts_h[0][0] == pytest.approx(268.0) and pts_h[0][1] == pytest.approx(6.0)
+  assert pts_h[-1][0] == pytest.approx(268.0, abs=0.1) and pts_h[-1][1] == pytest.approx(234.0, abs=0.1)
+
+  pts_full = clock.m.bezel_arc_points(6, 6, 524, 228, 34, 1.0, steps=120)
+  assert pts_full[0][0] == pytest.approx(268.0) and pts_full[0][1] == pytest.approx(6.0)
+  assert pts_full[-1] == pts_full[0]
 
 
 def test_kst_is_fixed_offset(clock):
@@ -122,35 +126,68 @@ def test_night_mode_real_sun_in_seoul(clock):
   assert mode.update(kst(18, 7, 30)) is False                # sunrise ~7:15
 
 
-def lines(calls):
-  return [c for c in calls if c[0] == 'draw_line_ex']
-
-
-def test_day_face_draws_second_hand_and_orange_hub(clock):
+def test_day_face_draws_lunar_clock_and_bezel(clock):
   face = clock.m.ClockFace()
-  face.render(NS(x=0, y=0, width=536, height=240), timestamp=0.0, night=False)
-  drawn = lines(clock.calls)
-  assert len(drawn) == 60 + 2 * 2 + 1                 # marks, two hands (stem + bar), second hand
-  assert drawn[-1][-1] == (255, 159, 10, 255)
-  hub = [c for c in clock.calls if c[0] == 'draw_circle_v'][-2]
-  assert hub[-1] == (255, 159, 10, 255)
-  assert clock.calls[0][0] == 'draw_rectangle_rec'    # opaque black background first
+  ts = _kst_ts(2026, 12, 26, 9, 42, 36)
+  rect = NS(x=0, y=0, width=536, height=240)
+  face.render(rect, timestamp=ts, night=False)
+
+  assert clock.calls[0] == ('draw_rectangle_rec', rect, (0, 0, 0, 255))
+
+  grads = _gradients(clock.calls)
+  assert len(grads) == 2
+  assert all(g[-2][:3] == (26, 58, 82) for g in grads)
+
+  circles = _circles(clock.calls)
+  stars = [c for c in circles if c[-1][:3] == (241, 245, 249)]
+  caps = [c for c in circles if c[-1][:3] == (184, 232, 255)]
+  assert len(stars) == 28
+  assert len(caps) == 2
+
+  drawn_lines = _lines(clock.calls)
+  track_lines = [l for l in drawn_lines if l[-1][:3] == (148, 163, 184)]
+  active_lines = [l for l in drawn_lines if l[-1][:3] == (184, 232, 255)]
+  assert len(track_lines) == 120
+  assert len(active_lines) > 0
+
+  texts = _grouped_texts(clock.calls)
+  text_map = {txt: col[:3] for txt, col in texts}
+  assert text_map['09'] == (255, 255, 255)
+  assert text_map[':'] == (255, 255, 255)
+  assert text_map['42'] == (255, 255, 255)
+  assert text_map['AM'] == (184, 232, 255)
+  assert text_map['36'] == (255, 255, 255)
+  assert text_map['2026.12.26 SAT'] == (241, 245, 249)
 
 
-def test_night_face_is_red_without_second_hand(clock):
+def test_night_face_uses_deep_space_palette_keeps_glow_and_hides_seconds(clock):
   face = clock.m.ClockFace()
-  face.render(NS(x=0, y=0, width=536, height=240), timestamp=0.0, night=True)
-  drawn = lines(clock.calls)
-  assert len(drawn) == 60 + 2 * 2
-  colors = {c[-1] for c in drawn} | {c[-1] for c in clock.calls if c[0] == 'draw_texture_pro'}
-  assert all(r > 100 and g < 60 and b < 60 for r, g, b, _ in colors)
+  ts = _kst_ts(2026, 12, 26, 9, 42, 36)
+  face.render(NS(x=0, y=0, width=536, height=240), timestamp=ts, night=True)
+
+  grads = _gradients(clock.calls)
+  assert len(grads) == 2
+  assert all(g[-2][:3] == (11, 29, 44) for g in grads)
+
+  stars = [c for c in _circles(clock.calls) if c[-1][:3] == (135, 165, 186)]
+  assert len(stars) == 28
+  assert _lines(clock.calls) == []
+
+  texts = _grouped_texts(clock.calls)
+  text_map = {txt: col[:3] for txt, col in texts}
+  assert '36' not in text_map
+  assert text_map['09'] == (155, 199, 223)
+  assert text_map[':'] == (255, 255, 255)
+  assert text_map['42'] == (155, 199, 223)
+  assert text_map['AM'] == (215, 240, 254)
+  assert text_map['2026.12.26 SAT'] == (135, 165, 186)
 
 
 def test_first_frame_of_a_drive_shows_night_without_fading(clock):
   face = clock.m.ClockFace()
   face._night = clock.m.NightMode(sun=lambda wall: -20.0)
   face.render(NS(x=0, y=0, width=536, height=240), timestamp=WALL)
-  assert len(lines(clock.calls)) == 60 + 2 * 2
+  assert _lines(clock.calls) == []
 
 
 def test_sunset_fades_instead_of_snapping(clock):
@@ -166,36 +203,6 @@ def test_sunset_fades_instead_of_snapping(clock):
   for _ in range(40):
     face.render(rect, timestamp=WALL)
   assert face._blend.x > 0.9
-
-
-def test_wheel_icon_color_follows_lateral_control(clock):
-  face = clock.m.ClockFace()
-  rect = NS(x=0, y=0, width=536, height=240)
-  face.render(rect, timestamp=0.0, night=False)
-  wheel = next(c for c in clock.calls if c[0] == 'draw_texture_pro' and c[1] != 'font')
-  assert wheel[-1] == (150, 150, 150, 255)
-  clock.calls.clear()
-  clock.ui.sm['carControl'].latActive = True
-  face.render(rect, timestamp=0.0, night=False)
-  wheel = next(c for c in clock.calls if c[0] == 'draw_texture_pro' and c[1] != 'font')
-  assert wheel[-1] == (0, 255, 0, 255)
-  clock.ui.sm.recv_frame['carControl'] = 9      # previous drive: not steering now
-  assert face._lateral_active() is False
-
-
-def test_speed_uses_cluster_speed_once_seen_and_hides_stale_state(clock):
-  face = clock.m.ClockFace()
-  assert face._speed_text() == '62'
-  clock.ui.sm['carState'].vEgoCluster = 63 / 3.6
-  assert face._speed_text() == '63'
-  clock.ui.sm['carState'].vEgoCluster = 0.0
-  assert face._speed_text() == '0'                # stays on the cluster speed at a stop
-  clock.ui.sm.alive['carState'] = False
-  assert face._speed_text() == '--'
-  clock.ui.sm.alive['carState'] = True
-  clock.ui.is_metric = False
-  clock.ui.sm['carState'].vEgoCluster = 100 / 3.6
-  assert face._speed_text() == '62'
 
 
 def new_ui_mode():
