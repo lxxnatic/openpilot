@@ -558,12 +558,6 @@ class Layout3DrawMixin(ParkDrawMixin):
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
       self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
-      # the design's 7% fade at both ends of a scrolling line
-      fade = L3.MUSIC_W * 0.07
-      bg = L3.BG
-      self._l3_linear(left, cy - line_h * 0.5, fade, line_h, ((0.0, bg), (1.0, L3.with_alpha(bg, 0.0))), True)
-      self._l3_linear(left + L3.MUSIC_W - fade, cy - line_h * 0.5, fade, line_h,
-                      ((0.0, L3.with_alpha(bg, 0.0)), (1.0, bg)), True)
     finally:
       rl.end_scissor_mode()
 

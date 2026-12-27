@@ -1,9 +1,12 @@
 """HUD layout 3's park screen (cluster_park.py): when it comes and goes, its words, and its frames."""
 import base64
+import importlib
+import importlib.util
 import io
 import os
 import sys
 import time
+import types
 from dataclasses import replace
 from pathlib import Path
 
@@ -101,6 +104,76 @@ def test_long_titles_rest_then_scroll():
   assert P.marquee(1000.0, 760.0, 88.0, 80.0, 1.0) == (0.0, 0.0, 88)
   offset, left, right = P.marquee(1000.0, 760.0, 88.0, 80.0, 4.0)
   assert (offset, left, right) == (pytest.approx(-160.0), 88, 88)
+
+
+def _load_draw_module(monkeypatch, filename: str, fake_rl):
+  if "pyray" not in sys.modules:
+    try:
+      importlib.import_module("pyray")
+    except ModuleNotFoundError:
+      monkeypatch.setitem(sys.modules, "pyray", fake_rl)
+  spec = importlib.util.spec_from_file_location(f"_test_{filename}", BUNDLE / f"{filename}.py")
+  mod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(mod)
+  monkeypatch.setattr(mod, "rl", fake_rl)
+  return mod
+
+
+def test_marquee_clips_without_edge_fade_shadows(monkeypatch):
+  calls: list[tuple] = []
+  fake_rl = types.SimpleNamespace(
+    begin_scissor_mode=lambda *args: calls.append(("scissor_begin", args)),
+    end_scissor_mode=lambda: calls.append(("scissor_end",)),
+    rl_begin=lambda *args: calls.append(("rl_begin", args)),
+    rl_set_texture=lambda *args: calls.append(("rl_set_texture", args)),
+    rl_color4ub=lambda *args: None,
+    rl_vertex2f=lambda *args: None,
+    rl_push_matrix=lambda: None,
+    rl_pop_matrix=lambda: None,
+    rl_translatef=lambda *args: None,
+    draw_rectangle_rec=lambda *args: None,
+    Rectangle=lambda *args: args,
+    Color=lambda *args: args,
+  )
+  park_mod = _load_draw_module(monkeypatch, "cluster_park_draw", fake_rl)
+  monkeypatch.setitem(sys.modules, "cluster_park_draw", park_mod)
+  layout3_mod = _load_draw_module(monkeypatch, "cluster_layout3_draw", fake_rl)
+
+  # Park screen marquee: clips with scissor mode, draws two scrolling copies, and draws no edge fade overlay
+  park = park_mod.ParkDrawMixin()
+  park._l3_scale = (1.0, 1.0)
+  park._pk_dy = 0.0
+  park._pk_width = lambda text, size, weight, spacing: 1000.0
+  park._pk_text = lambda text, x, cy, size, color, weight="regular", anchor="left", spacing=-0.02: (
+    calls.append(("pk_text", text, x)) or 1000.0
+  )
+  park._l3_grid = lambda *args, **kwargs: calls.append(("l3_grid",))
+  assert not hasattr(park, "_pk_fade")
+  park._pk_marquee("Rocket Power (로켓파워)", 150.0, 88.0, L3.WHITE, "semibold", -0.04, 80.0, 4.0,
+                   types.SimpleNamespace(id=7))
+  assert [c[0] for c in calls] == ["scissor_begin", "pk_text", "pk_text", "scissor_end"]
+
+  # Cover and its drop shadow draw before song metadata so the shadow stays behind scrolling text
+  order: list[str] = []
+  park._pk_screen = P.ParkScreen(parked_s=60.0, t=5.0)
+  park._pk_art_texture = lambda media: (None, None, 1.0)
+  park._l3_clock = lambda *args: None
+  park._pk_cover = lambda media: order.append("cover")
+  park._pk_meta = lambda *args: order.append("meta")
+  park._pk_parked = lambda parked_s: order.append("parked")
+  park._draw_park_screen(base_state(phone_media=PhoneMediaInfo(title="Long Title", artist="Artist", is_playing=True)),
+                         P.ParkScreen(parked_s=60.0, t=5.0), 10.0)
+  assert order.index("cover") < order.index("meta")
+
+  # Driving layout 3 marquee: clips with scissor mode, draws two scrolling copies, and calls no _l3_linear fade
+  calls.clear()
+  l3 = layout3_mod.Layout3DrawMixin()
+  l3._l3_scale = (1.0, 1.0)
+  l3._l3_measure = lambda text, size, weight: (520.0, size)
+  l3._l3_text = lambda text, x, cy, size, color, weight, anchor="center": calls.append(("l3_text", text, x)) or 520.0
+  l3._l3_linear = lambda *args, **kwargs: calls.append(("l3_linear",))
+  l3._l3_marquee("Rocket Power (로켓파워)", 1650.0, 290.0, 32.0, L3.WHITE, "semibold", 5.0)
+  assert [c[0] for c in calls] == ["scissor_begin", "l3_text", "l3_text", "scissor_end"]
 
 
 def test_the_columns_keep_apart_and_inside_the_panel():

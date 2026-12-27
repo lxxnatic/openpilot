@@ -64,11 +64,10 @@ class ParkDrawMixin:
     if song_a > 0.001:
       self._l3_clock(state, None, song_a)
     if has_song and song_a > 0.001:
-      # the words first: a scrolling title's faded end is the backdrop drawn again, and the cover's shadow reaches it
-      self._pk_meta(media, title, artist, art, now, 0.16, song_a)
       with self._pk_item(0.08, extra=song_a, extra_dy=(1.0 - song_a) * 10.0) as visible:
         if visible:
           self._pk_cover(media)
+      self._pk_meta(media, title, artist, art, now, 0.16, song_a)
     if clock_a > 0.001:
       with self._pk_item(0.12, extra=clock_a, extra_dy=(1.0 - clock_a) * 10.0) as visible:
         if visible:
@@ -238,7 +237,7 @@ class ParkDrawMixin:
                         rl.Rectangle(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H), rl.Vector2(0, 0), 0.0,
                         rl.Color(*self._pk_color(L3.with_alpha(L3.WHITE, alpha))))
 
-  def _pk_marquee(self, text, cy, size, color, weight, spacing, speed, t, art) -> None:
+  def _pk_marquee(self, text, cy, size, color, weight, spacing, speed, t, art=None) -> None:
     if not text:
       return
     x, box = P.META_X, P.META_W
@@ -247,7 +246,7 @@ class ParkDrawMixin:
     if m is None:
       self._pk_text(text, x, cy, size, color, weight, spacing=spacing)
       return
-    offset, left_fade, right_fade = m
+    offset = m[0]
     line_h = size * 1.3
     top = cy - line_h * 0.5
     sx, sy = self._l3_scale
@@ -256,33 +255,8 @@ class ParkDrawMixin:
     try:
       self._pk_text(text, x + offset, cy, size, color, weight, spacing=spacing)
       self._pk_text(text, x + offset + width + P.marquee_gap(size), cy, size, color, weight, spacing=spacing)
-      if left_fade > 0.5:
-        self._pk_fade(x, x + left_fade, top, line_h, art)
-      self._pk_fade(x + box, x + box - right_fade, top, line_h, art)
     finally:
       rl.end_scissor_mode()
-
-  def _pk_fade(self, edge, inner, y, h, art) -> None:
-    """A marquee's end: the backdrop drawn back over the text, opaque at `edge` and clear at `inner`. In a group lifted
-    by _pk_dy it takes the backdrop from where the strip ends up on the panel."""
-    xs = [(edge + (inner - edge) * p, 1.0 - opacity) for p, opacity in P.MARQUEE_FADE_STOPS]
-    xs.sort()
-    if art is None:
-      self._l3_grid([x for x, _ in xs], [y, y + h],
-                    lambda px, _py: self._pk_color(L3.with_alpha(L3.BG, next(a for x, a in xs if x == px))))
-      return
-    v0, v1 = (y + self._pk_dy) / L3.PANEL_H, (y + h + self._pk_dy) / L3.PANEL_H
-    rl.rl_check_render_batch_limit(4 * (len(xs) - 1))
-    rl.rl_set_texture(art.id)
-    rl.rl_begin(rl.RL_QUADS)
-    for (x0, a0), (x1, a1) in zip(xs, xs[1:], strict=False):
-      c0, c1 = self._pk_color(L3.with_alpha(L3.WHITE, a0)), self._pk_color(L3.with_alpha(L3.WHITE, a1))
-      for px, py, v, c in ((x0, y, v0, c0), (x0, y + h, v1, c0), (x1, y + h, v1, c1), (x1, y, v0, c1)):
-        rl.rl_color4ub(*c)
-        rl.rl_tex_coord2f(px / L3.DESIGN_W, v)
-        rl.rl_vertex2f(px, py)
-    rl.rl_end()
-    rl.rl_set_texture(0)
 
   # --- album art textures --------------------------------------------------------------------------------------------
   def _pk_art_image(self, media):
