@@ -81,13 +81,17 @@ CLUSTER_SCREEN_MODE_NAVI_DEBUG = 5
 CLUSTER_SCREEN_MODE_PARAM = "ClusterHudScreenMode"
 # ClusterHudDisplayMode: what the external HUD shows. 0 off (the panel stays dark, as with ignition off), 1 the
 # ambient screen as it was, 2 that plus the comma's current alert at the top centre, 3 the "custom cluster v13.2"
-# speed / speed camera / clock / music screen (cluster_layout3.py, from WIP-FR) with no comma event in the middle;
-# 4-6 are reserved for later screens and show what 2 does for now.
+# speed / speed camera / clock / music screen (cluster_layout3.py, from WIP-FR) with no comma event in the middle,
+# 4 layout 3 over the comma's forward road camera + AR lane/path/lead (Jetson-hosted only; falls back to 3 on comma),
+# 5 mode 4 plus top navigation TBT card, bottom arrival bar, and right minimap/compact music auto-switch (Jetson only;
+# falls back to 3 on comma); 6 is reserved for a later screen and shows what 2 does for now.
 CLUSTER_DISPLAY_MODE_PARAM = "ClusterHudDisplayMode"
 CLUSTER_DISPLAY_MODE_OFF = 0
 CLUSTER_DISPLAY_MODE_BASIC = 1
 CLUSTER_DISPLAY_MODE_EVENTS = 2
 CLUSTER_DISPLAY_MODE_CUSTOM = 3
+CLUSTER_DISPLAY_MODE_AR = 4
+CLUSTER_DISPLAY_MODE_AR_NAVI = 5
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_BASIC
 # ClusterHudLaneChangeEffect: what display mode 3 draws along the top on the side openpilot changes lanes to. 0 the
@@ -394,15 +398,36 @@ def normalize_cluster_lane_change_color(value: object) -> int:
 
 
 def cluster_display_shows_events(mode: int) -> bool:
-    """Modes 2 and 4-6 show the comma's current alert on the ambient screen (4-6 are reserved and act as 2 for now);
-    mode 3's custom screen shows none."""
+    """Modes 2 and 6 show the comma's current alert on the ambient screen (6 is reserved and acts as 2 for now);
+    modes 3-5 draw the custom cluster / AR screen without it."""
     mode = normalize_cluster_display_mode(mode)
-    return mode >= CLUSTER_DISPLAY_MODE_EVENTS and mode != CLUSTER_DISPLAY_MODE_CUSTOM
+    return mode >= CLUSTER_DISPLAY_MODE_EVENTS and mode not in (
+        CLUSTER_DISPLAY_MODE_CUSTOM,
+        CLUSTER_DISPLAY_MODE_AR,
+        CLUSTER_DISPLAY_MODE_AR_NAVI,
+    )
 
 
 def cluster_display_custom_layout(mode: int) -> bool:
-    """Mode 3 draws the custom cluster v13.2 screen (cluster_layout3) instead of the ambient screen."""
-    return normalize_cluster_display_mode(mode) == CLUSTER_DISPLAY_MODE_CUSTOM
+    """Modes 3, 4 and 5 draw the custom cluster layout (with AR camera on Jetson for 4-5, falling back to 3 on comma)."""
+    return normalize_cluster_display_mode(mode) in (
+        CLUSTER_DISPLAY_MODE_CUSTOM,
+        CLUSTER_DISPLAY_MODE_AR,
+        CLUSTER_DISPLAY_MODE_AR_NAVI,
+    )
+
+
+def cluster_display_ar_mode(mode: int) -> bool:
+    """Modes 4 and 5 overlay the comma forward road camera and AR lanes/path when rendered on Jetson."""
+    return normalize_cluster_display_mode(mode) in (
+        CLUSTER_DISPLAY_MODE_AR,
+        CLUSTER_DISPLAY_MODE_AR_NAVI,
+    )
+
+
+def cluster_display_ar_navi_mode(mode: int) -> bool:
+    """Mode 5 adds the top navigation TBT card, bottom arrival bar, and right minimap/compact music switch."""
+    return normalize_cluster_display_mode(mode) == CLUSTER_DISPLAY_MODE_AR_NAVI
 
 
 def normalize_cluster_screen_mode(value: object) -> int:

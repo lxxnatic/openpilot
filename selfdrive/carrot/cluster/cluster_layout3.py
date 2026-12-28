@@ -35,16 +35,19 @@ Everything here is free of raylib so it can be tested on a Mac; cluster_layout3_
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import math
 import random
 from dataclasses import dataclass, field
 
 try:
   from cluster_config import kst_clock_text_12h
-  from cluster_models import ClusterUiState
+  from cluster_models import ClusterUiState, RouteGuidance
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster.cluster_config import kst_clock_text_12h
-  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
+  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState, RouteGuidance
+
+KST = timezone(timedelta(hours=9))
 
 Color = tuple[int, int, int, int]
 
@@ -146,6 +149,33 @@ MARQUEE_GAP = 64.0
 MARQUEE_SPEED = 56.0     # px/s
 MARQUEE_MIN_S = 6.5
 MARQUEE_HOLD = 0.14      # fraction of the loop the text rests at its start
+
+# Mode 5 (AR + Navi) top TBT card & bottom route arrival strip (panel coordinates on 1920x480)
+TBT_Y = 18.0
+TBT_W = 580.0
+TBT_H = 102.0
+TBT_R = 24.0
+TBT_PAD = 24.0
+TBT_ICON = 52.0
+TBT_VALUE_SIZE = 44.0
+TBT_UNIT_SIZE = 24.0
+TBT_ROAD_SIZE = 28.0
+TBT_LABEL_SIZE = 20.0
+TBT_BAR_H = 4.0
+NEXT_TAB_W = 148.0
+NEXT_TAB_H = 54.0
+NEXT_TAB_R = 16.0
+NEXT_TURN_ICON = 26.0
+ROUTE_CX = DESIGN_W * 0.5
+ROUTE_Y = 414.0
+ROUTE_W = 468.0
+ROUTE_H = 46.0
+ROUTE_R = 23.0
+CARD_FILL: Color = (10, 15, 24, 214)
+CARD_FOOT_FILL: Color = (8, 12, 20, 204)
+CARD_LINE: Color = (255, 255, 255, 36)
+NAV_ACCENT: Color = (92, 170, 255, 255)
+NAV_FADE_S = 0.28
 
 
 def round_half_up(value: float) -> int:
@@ -443,6 +473,8 @@ class Layout3View:
   sparks: tuple[tuple[float, float, float, float], ...] = field(default=())   # (x, y, radius, life)
   signal_side: str | None = None   # the side signalled to (a turn signal or the lane change), for the collision bar
   lane_color: Color = LANE_CHANGE  # the effect's colour: white, or trigger 2's colour during openpilot's lane change
+  guidance: RouteGuidance | None = None   # Mode 5: active (or fading-out) turn & arrival guidance
+  nav: float = 0.0                        # Mode 5: 0..1 opacity for top TBT card & bottom arrival strip
 
 
 class Layout3Animator:
@@ -466,6 +498,8 @@ class Layout3Animator:
     self._engage = 0.0
     self._sign: SafetySign | None = None
     self._sign_alpha = 0.0
+    self._guidance: RouteGuidance | None = None
+    self._nav = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -530,11 +564,19 @@ class Layout3Animator:
     self._sign_alpha = self._fade(self._sign_alpha, 1.0 if sign is not None else 0.0, dt, SIGN_FADE_S)
     if self._sign_alpha <= 0.0:
       self._sign = None
+    raw_guidance = getattr(state, "route_guidance", None)
+    nav_on = guidance_visible(raw_guidance)
+    if nav_on:
+      self._guidance = raw_guidance
+    self._nav = self._fade(self._nav, 1.0 if nav_on else 0.0, dt, NAV_FADE_S)
+    if self._nav <= 0.0:
+      self._guidance = None
     return Layout3View(now, self._effect_side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
                        lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
                        sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks), signal_side=self._signal,
-                       lane_color=mix(LANE_CHANGE, lane_change_auto_color(state), self._auto))
+                       lane_color=mix(LANE_CHANGE, lane_change_auto_color(state), self._auto),
+                       guidance=self._guidance, nav=self._nav)
 
   def _step_star(self, previous: float, dt: float) -> None:
     """Move the sparks and shed new ones along the stretch the head swept this frame, each already aged by the part
@@ -649,8 +691,11 @@ def stop_color(stops, f: float) -> Color:
 
 
 def fixed_codepoints() -> frozenset[int]:
-  # the park screen's fixed words too (cluster_park), so its first frame loads them once
-  return frozenset(ord(c) for c in "0123456789:.-mkft ·지금시정차한분간부터월화수목토요일오전후…")
+  # the park screen's and Mode 5 TBT/arrival fixed words too, so the first frame loads them once
+  return frozenset(ord(c) for c in (
+    "0123456789:.-mkftidTG()| ·지금시정차한분간부터월화수목토요일오전후…"
+    "도착다음좌우회전직진유턴교차로요금소목적지왼쪽오른쪽방향안내경로"
+  ))
 
 
 SPEED_BUMP_SDI_TYPE = 22
@@ -669,6 +714,218 @@ def _float_attr(obj, name: str) -> float:
   except Exception:
     return 0.0
   return value if math.isfinite(value) else 0.0
+
+
+def _text_attr(obj, name: str) -> str:
+  try:
+    raw = getattr(obj, name)
+  except Exception:
+    return ""
+  if raw is None:
+    return ""
+  text = str(raw).strip()
+  return "" if text.lower() == "null" else text
+
+
+def guidance_visible(guidance: RouteGuidance | None) -> bool:
+  """Whether Mode 5 has active turn or destination guidance to display."""
+  if guidance is None:
+    return False
+  has_turn = (guidance.turn_distance_m is not None and guidance.turn_distance_m > 0.0) or guidance.turn_info > 0
+  has_dest = (guidance.remaining_distance_m is not None and guidance.remaining_distance_m > 0.0) or (
+    guidance.remaining_time_s is not None and guidance.remaining_time_s > 0.0
+  )
+  has_text = bool((guidance.road_name or "").strip() or (guidance.maneuver_label or "").strip())
+  return bool(guidance.active or has_turn or has_dest or has_text)
+
+
+def turn_info_from_maneuver(maneuver_type: str, modifier: str) -> int:
+  """Map openpilot NavInstruction maneuverType/modifier strings onto carrot xTurnInfo codes."""
+  mtype = (maneuver_type or "").strip().lower()
+  mod = (modifier or "").strip().lower()
+  if mtype == "arrive":
+    return 8
+  if "uturn" in mod or mtype == "uturn":
+    return 7
+  if mtype in ("rotary", "roundabout"):
+    return 5
+  if mtype in ("off ramp", "fork", "merge"):
+    if "left" in mod:
+      return 3
+    if "right" in mod:
+      return 4
+  if "slight left" in mod:
+    return 3
+  if "slight right" in mod:
+    return 4
+  if "left" in mod:
+    return 1
+  if "right" in mod:
+    return 2
+  if mtype in ("notification", "continue", "depart", "straight") or "straight" in mod:
+    return 0
+  return -1
+
+
+_TURN_ICON_KINDS: dict[int, str] = {
+  0: "straight",
+  1: "left",
+  2: "right",
+  3: "slight_left",
+  4: "slight_right",
+  5: "roundabout",
+  6: "tollgate",
+  7: "uturn",
+  8: "arrive",
+}
+
+_TURN_LABELS_KO: dict[int, str] = {
+  0: "직진",
+  1: "좌회전",
+  2: "우회전",
+  3: "왼쪽 방향",
+  4: "오른쪽 방향",
+  5: "회전교차로",
+  6: "요금소",
+  7: "유턴",
+  8: "목적지 도착",
+}
+
+
+def turn_icon_kind(turn_info: int | None) -> str:
+  """Vector icon kind for Mode 5 TBT & on-road turn arrows."""
+  if turn_info is None:
+    return "straight"
+  return _TURN_ICON_KINDS.get(int(turn_info), "straight")
+
+
+def turn_label_ko(turn_info: int | None) -> str:
+  if turn_info is None:
+    return ""
+  return _TURN_LABELS_KO.get(int(turn_info), "")
+
+
+def format_turn_distance(distance_m: float | int | None, is_metric: bool = True) -> tuple[str, str]:
+  """Distance for TBT cards & next-turn tab (rounds to 10 m above 100 m for readability)."""
+  if distance_m is None or not math.isfinite(float(distance_m)) or float(distance_m) <= 0.0:
+    return "", ""
+  meters = float(distance_m)
+  if is_metric:
+    if meters >= 10_000.0:
+      return f"{round_half_up(meters / 1000.0)}", "km"
+    if meters >= 1000.0:
+      return f"{meters / 1000.0:.1f}", "km"
+    if meters >= 100.0:
+      return str(round_half_up(meters / 10.0) * 10), "m"
+    return str(max(1, round_half_up(meters))), "m"
+  miles = meters / 1609.344
+  if miles >= 10.0:
+    return f"{round_half_up(miles)}", "mi"
+  if miles >= 0.1:
+    return f"{miles:.1f}", "mi"
+  feet = meters * 3.28084
+  if feet >= 100.0:
+    return str(round_half_up(feet / 10.0) * 10), "ft"
+  return str(max(10, round_half_up(feet))), "ft"
+
+
+def format_arrival_parts(
+  guidance: RouteGuidance,
+  epoch_s: float | None = None,
+  is_metric: bool = True,
+) -> tuple[str, str]:
+  """(arrival_eta_text, remaining_distance_text) for Mode 5 bottom route strip."""
+  eta_text = ""
+  if guidance.remaining_time_s is not None and guidance.remaining_time_s > 0.0:
+    total_sec = int(round(guidance.remaining_time_s))
+    now_dt = datetime.fromtimestamp(epoch_s, tz=KST) if epoch_s is not None else datetime.now(KST)
+    arr_dt = now_dt + timedelta(seconds=total_sec)
+    total_min = max(1, int(round(total_sec / 60.0)))
+    hours, mins = divmod(total_min, 60)
+    dur = f"{hours}시간 {mins}분" if hours > 0 and mins > 0 else (f"{hours}시간" if hours > 0 else f"{mins}분")
+    eta_text = f"도착 {arr_dt.strftime('%H:%M')} ({dur})"
+
+  dist_text = ""
+  if guidance.remaining_distance_m is not None and guidance.remaining_distance_m > 0.0:
+    value, unit = format_turn_distance(guidance.remaining_distance_m, is_metric=is_metric)
+    if value:
+      dist_text = f"{value} {unit}"
+  return eta_text, dist_text
+
+
+def route_guidance_from_messages(carrot_man, nav_instruction=None) -> RouteGuidance | None:
+  """Extract Mode 5 RouteGuidance from openpilot carrotMan and navInstruction(Carrot) messages."""
+  active_carrot = _int_attr(carrot_man, "activeCarrot", 0) if carrot_man is not None else 0
+  turn_info = _int_attr(carrot_man, "xTurnInfo", -1) if carrot_man is not None else -1
+  turn_dist = float(_int_attr(carrot_man, "xDistToTurn", 0)) if carrot_man is not None else 0.0
+  rem_dist = float(_int_attr(carrot_man, "nGoPosDist", 0)) if carrot_man is not None else 0.0
+  rem_time = float(_int_attr(carrot_man, "nGoPosTime", 0)) if carrot_man is not None else 0.0
+  road_name = _text_attr(carrot_man, "szTBTMainText") if carrot_man is not None else ""
+  maneuver_label = ""
+  next_turn_info: int | None = None
+  next_turn_dist: float | None = None
+
+  if nav_instruction is not None:
+    nav_dist = _float_attr(nav_instruction, "maneuverDistance")
+    if turn_dist <= 0.0 and nav_dist > 0.0:
+      turn_dist = nav_dist
+    nav_rem_dist = _float_attr(nav_instruction, "distanceRemaining")
+    if rem_dist <= 0.0 and nav_rem_dist > 0.0:
+      rem_dist = nav_rem_dist
+    nav_rem_time = _float_attr(nav_instruction, "timeRemaining")
+    if rem_time <= 0.0 and nav_rem_time > 0.0:
+      rem_time = nav_rem_time
+    primary = _text_attr(nav_instruction, "maneuverPrimaryText")
+    secondary = _text_attr(nav_instruction, "maneuverSecondaryText")
+    if not road_name and primary:
+      road_name = primary
+    if secondary and secondary != road_name:
+      maneuver_label = secondary
+    if turn_info < 0:
+      turn_info = turn_info_from_maneuver(
+        _text_attr(nav_instruction, "maneuverType"),
+        _text_attr(nav_instruction, "maneuverModifier"),
+      )
+    try:
+      maneuvers = list(getattr(nav_instruction, "allManeuvers", ()) or ())
+    except Exception:
+      maneuvers = []
+    if len(maneuvers) >= 2:
+      nxt = maneuvers[1]
+      nxt_info = turn_info_from_maneuver(_text_attr(nxt, "type"), _text_attr(nxt, "modifier"))
+      nxt_dist = _float_attr(nxt, "distance")
+      if nxt_info >= 0 and nxt_dist > 0.0:
+        next_turn_info = nxt_info
+        next_turn_dist = nxt_dist
+
+  if not maneuver_label and turn_info >= 0:
+    maneuver_label = turn_label_ko(turn_info)
+
+  has_any = (
+    active_carrot > 1
+    or turn_info >= 0
+    or turn_dist > 0.0
+    or rem_dist > 0.0
+    or rem_time > 0.0
+    or bool(road_name)
+  )
+  if not has_any:
+    return None
+
+  turn_dist_opt = turn_dist if turn_dist > 0.0 else None
+  progress = max(0.0, min(1.0, 1.0 - turn_dist / 500.0)) if turn_dist_opt is not None else None
+  return RouteGuidance(
+    turn_info=max(0, turn_info) if turn_info >= 0 else 0,
+    turn_distance_m=turn_dist_opt,
+    road_name=road_name[:64],
+    maneuver_label=maneuver_label[:48],
+    next_turn_info=next_turn_info,
+    next_turn_distance_m=next_turn_dist,
+    remaining_distance_m=rem_dist if rem_dist > 0.0 else None,
+    remaining_time_s=rem_time if rem_time > 0.0 else None,
+    turn_progress=progress,
+    active=active_carrot > 1 or turn_dist > 0.0 or rem_dist > 0.0,
+  )
 
 
 def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,

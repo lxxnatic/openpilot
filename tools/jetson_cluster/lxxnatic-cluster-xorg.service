@@ -1,0 +1,12 @@
+[Unit]
+Description=LXXNATIC Headless Xorg for Jetson Cluster HUD (:1)
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/Xorg :1 -nolisten tcp -noreset -config /etc/X11/xorg-lxxnatic-cluster.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

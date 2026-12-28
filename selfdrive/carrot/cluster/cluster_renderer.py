@@ -18,6 +18,8 @@ import pyray as rl
 
 from cluster_config import (
     CLUSTER_DISPLAY_MODE_DEFAULT,
+    cluster_display_ar_mode,
+    cluster_display_ar_navi_mode,
     cluster_display_custom_layout,
     cluster_display_shows_events,
     normalize_cluster_display_mode,
@@ -83,6 +85,7 @@ from cluster_scene import (
     VehicleBox,
     build_cluster_scene,
 )
+from cluster_ar_draw import ArDrawMixin
 from cluster_layout3_draw import Layout3DrawMixin
 from cluster_system_monitor import SystemStats, SystemStatsSampler
 from cluster_utils import blink_visible, clamp
@@ -681,7 +684,7 @@ def label_rect_inside_bounds(
     return x >= left and y >= top and x + width <= right and y + height <= bottom
 
 
-class ClusterUiRenderer(Layout3DrawMixin):
+class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
     def __init__(
         self,
         width: int = DESIGN_WIDTH,
@@ -699,6 +702,11 @@ class ClusterUiRenderer(Layout3DrawMixin):
         self.theme_mode = normalize_cluster_theme_mode(theme_mode)
         self.screen_mode = normalize_cluster_screen_mode(screen_mode)
         self.display_mode = normalize_cluster_display_mode(display_mode)
+        self.set_ar_mode(
+            cluster_display_ar_mode(self.display_mode),
+            navi=cluster_display_ar_navi_mode(self.display_mode),
+        )
+        self.is_metric = True
         self._theme = current_cluster_theme(self.theme_mode)
         self.hidden = False
         self._window_open = False
@@ -786,9 +794,13 @@ class ClusterUiRenderer(Layout3DrawMixin):
         self._theme = current_cluster_theme(self.theme_mode)
 
     def set_display_mode(self, display_mode: int) -> None:
-        """ClusterHudDisplayMode: 1 the ambient screen as it was, 2 and 4-6 also the comma's current alert, 3 the custom
-        cluster screen without it (0, off, never reaches the renderer: the HUD stops and the panel goes dark)."""
+        """ClusterHudDisplayMode: 1 ambient, 2 & 6 ambient + events, 3 custom cluster, 4 AR camera + custom cluster,
+        5 AR camera + navi TBT/minimap (Modes 4-5 render camera AR on Jetson and fall back to Mode 3 on comma)."""
         self.display_mode = normalize_cluster_display_mode(display_mode)
+        self.set_ar_mode(
+            cluster_display_ar_mode(self.display_mode),
+            navi=cluster_display_ar_navi_mode(self.display_mode),
+        )
 
     def set_screen_mode(self, screen_mode: int) -> None:
         self.screen_mode = normalize_cluster_screen_mode(screen_mode)

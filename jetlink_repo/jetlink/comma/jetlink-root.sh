@@ -53,6 +53,7 @@ OPENPILOT_USER=comma
 # tmpfs on purpose: per-boot state, and the comma's flash is precious
 STATUS_FILE=/dev/shm/jetlink-gadget
 NET_STATUS_FILE=/dev/shm/jetlink-net
+GADGET_MODE_FILE=/dev/shm/jetlink-gadget-mode
 # pid.codes test allocation; get a real PID before distributing this
 VID=0x1209
 PID=0x0001
@@ -302,10 +303,11 @@ net_remove() {
 # -- subcommands ----------------------------------------------------------------
 
 cmd_gadget() {
-  local ios=0 udcs other owner bound serial uid gid
+  local ios=0 net=0 udcs other owner bound serial uid gid
   case "${1:-}" in
     "") ;;
-    --ios) ios=1 ;;
+    --ios) ios=1; net=1 ;;
+    --net) net=1 ;;
     *) usage ;;
   esac
   [[ $EUID -eq 0 ]] || fail "jetlink-root.sh gadget must run as root"
@@ -348,7 +350,7 @@ cmd_gadget() {
   echo "$VID"   > idVendor
   echo "$PID"   > idProduct
   echo 0x0320   > bcdUSB            # 3.2: advertise SuperSpeed
-  if [[ $ios -eq 1 ]]; then
+  if [[ $net -eq 1 ]]; then
     # its own bcdDevice, so hosts that cache descriptors by VID/PID/bcdDevice
     # (macOS, Windows) fetch the composite ones rather than the plain gadget's
     echo 0x0101 > bcdDevice
@@ -393,11 +395,9 @@ cmd_gadget() {
     ln -s "$GADGET/functions/ffs.$FFS_NAME" "configs/c.1/ffs.$FFS_NAME" ||
     fail "could not link ffs.$FFS_NAME into configs/c.1"
 
-  # The network interface, for an iPhone only. A USB gadget left with one from an
-  # iOS boot loses it here: unlinking it force-unbinds the UDC, which is why the
-  # owner switches only while parked. The 4.9 kernel picks the interface's MAC
-  # addresses itself and refuses them from configfs; DHCP makes that harmless.
-  if [[ $ios -eq 0 ]]; then
+  # The network interface, for iOS or Jetson composite USB HUD link.
+  # Unlinking it force-unbinds the UDC, which is why the owner switches only while parked.
+  if [[ $net -eq 0 ]]; then
     if net_present; then net_remove; fi
   else
     mkdir -p "functions/$NET_FN" || fail "could not create the $NET_FN gadget function"
@@ -423,10 +423,18 @@ cmd_gadget() {
   # the owner binds the UDC as the openpilot user, so hand it that one attribute
   chown "$OPENPILOT_USER" "$GADGET/UDC" 2>/dev/null || true
 
+  if [[ $ios -eq 1 ]]; then
+    { echo "ios" > "$GADGET_MODE_FILE" && chmod 0644 "$GADGET_MODE_FILE"; } 2>/dev/null || true
+  elif [[ $net -eq 1 ]]; then
+    { echo "usb+net" > "$GADGET_MODE_FILE" && chmod 0644 "$GADGET_MODE_FILE"; } 2>/dev/null || true
+  else
+    { echo "usb" > "$GADGET_MODE_FILE" && chmod 0644 "$GADGET_MODE_FILE"; } 2>/dev/null || true
+  fi
+
   status ok
   echo "gadget ready at $GADGET"
   echo "functionfs mounted at $FFS_MOUNT"
-  if [[ $ios -eq 1 ]]; then
+  if [[ $net -eq 1 ]]; then
     echo "network function: $NET_FN (after ffs.$FFS_NAME in configs/c.1)"
     # its netdev appears at the owner's bind, and net sets it up then
     rm -f "$NET_STATUS_FILE" 2>/dev/null || true
@@ -475,6 +483,7 @@ cmd_teardown() {
   # with endpoints open; lazy-detach unhooks it now and lets the kernel finish.
   umount -l "$FFS_MOUNT" 2>/dev/null || umount "$FFS_MOUNT" 2>/dev/null || true
   rmdir "$FFS_MOUNT" 2>/dev/null || true
+  rm -f "$GADGET_MODE_FILE" 2>/dev/null || true
   status "error: gadget torn down"
   net_status "error: gadget torn down"
   echo "jetlink gadget torn down"

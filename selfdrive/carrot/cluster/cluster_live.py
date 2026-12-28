@@ -24,7 +24,7 @@ from cluster_models import (
     NaviTrafficLightInfo,
     PhoneMediaInfo,
 )
-from cluster_layout3 import safety_sign_ahead
+from cluster_layout3 import route_guidance_from_messages, safety_sign_ahead
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
 
@@ -100,11 +100,12 @@ LIVE_SERVICES_BASE = (
     "wideRoadCameraState",
 )
 LIVE_CAN_SERVICES = ("can", "sendcan")
+LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal")
 NAVI_TRAFFIC_LIGHT_HOLD_SECONDS = 10.0
 
 
 class OpenpilotLiveSource:
-    def __init__(self, include_can: bool = True, timeout_ms: int = 0) -> None:
+    def __init__(self, include_can: bool = True, timeout_ms: int = 0, include_ar: bool = False) -> None:
         try:
             import cereal.messaging as messaging
         except Exception as exc:
@@ -120,7 +121,9 @@ class OpenpilotLiveSource:
             self.log: Any | None = log
         except Exception:
             self.log = None
-        self.services = list(LIVE_SERVICES_BASE + (LIVE_CAN_SERVICES if include_can else ()))
+        self.include_ar = bool(include_ar)
+        extra_services = (LIVE_CAN_SERVICES if include_can else ()) + (LIVE_AR_SERVICES if self.include_ar else ())
+        self.services = list(LIVE_SERVICES_BASE + extra_services)
         self.sm = messaging.SubMaster(self.services)
         self.parser = RouteLogParser()
         self.timeout_ms = max(0, int(timeout_ms))
@@ -224,7 +227,10 @@ class OpenpilotLiveSource:
 
             state = self._with_phone_media(state)
             state = self._with_safety_sign(state)
+            state = self._with_route_guidance(state)
             state = self._with_lane_change_effect(state)
+            if self.include_ar:
+                state = self._with_ar_input(state)
             self.last_state = self._with_debug_state(state)
             self.frames += 1
             return self.last_state
@@ -234,6 +240,7 @@ class OpenpilotLiveSource:
         self._profile_add("source.live.standby_state", profile_stage)
 
         state = self._with_phone_media(state)
+        state = self._with_route_guidance(state)
         self.last_state = self._with_debug_state(state)
         return self.last_state
 
@@ -1000,6 +1007,63 @@ class OpenpilotLiveSource:
         if kind is None and state.safety_sign_type is None:
             return state
         return replace(state, safety_sign_type=kind, safety_sign_distance_m=distance_m, safety_sign_limit_kph=limit_kph)
+
+    def _with_route_guidance(self, state: ClusterUiState) -> ClusterUiState:
+        """Mode 5 navigation TBT & arrival guidance extracted from carrotMan and navInstruction(Carrot)."""
+        carrot_man = self._service_data("carrotMan") if self._service_alive("carrotMan") else None
+        nav_inst = None
+        if self._service_alive("navInstructionCarrot") and self._service_valid("navInstructionCarrot"):
+            nav_inst = self._service_data("navInstructionCarrot")
+        elif self._service_alive("navInstruction") and self._service_valid("navInstruction"):
+            nav_inst = self._service_data("navInstruction")
+        guidance = route_guidance_from_messages(carrot_man, nav_inst)
+        if guidance == state.route_guidance:
+            return state
+        return replace(state, route_guidance=guidance)
+
+    def _with_ar_input(self, state: ClusterUiState) -> ClusterUiState:
+        """Read modelV2 + radarState + liveCalibration + cameraOdometry + longitudinalPlan for Jetson AR modes."""
+        if not self._service_alive("modelV2"):
+            return state
+        try:
+            try:
+                import cluster_ar as AR
+            except ModuleNotFoundError:
+                from openpilot.selfdrive.carrot.cluster import cluster_ar as AR
+        except Exception:
+            return state
+        model = self._service_data("modelV2")
+        radar = self._service_data("radarState") if self._service_alive("radarState") else None
+        calib = self._service_data("liveCalibration") if self._service_alive("liveCalibration") else None
+        odom = self._service_data("cameraOdometry") if self._service_alive("cameraOdometry") else None
+        plan = self._service_data("longitudinalPlan") if self._service_alive("longitudinalPlan") else None
+        v_ego = max(0.0, float(state.speed_kph or 0.0) / 3.6)
+        ar = AR.read_input(model, radar, calib, odom, plan, v_ego)
+        return replace(state, ar=ar)
+
+    def latest_gps_here(self) -> tuple[float, float, float, float, float] | None:
+        """Return (t_s, lat, lon, bearing_deg, speed_mps) for Mode 5 minimap, preferring external GPS then carrotMan."""
+        for svc in ("gpsLocationExternal", "gpsLocation"):
+            if not self._service_alive(svc):
+                continue
+            gps = self._service_data(svc)
+            lat = self._finite_attr(gps, "latitude", 0.0)
+            lon = self._finite_attr(gps, "longitude", 0.0)
+            if abs(lat) > 1e-6 and abs(lon) > 1e-6 and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+                bearing = self._finite_attr(gps, "bearingDeg", 0.0) % 360.0
+                speed = max(0.0, self._finite_attr(gps, "speed", 0.0))
+                return (self._service_time(svc), lat, lon, bearing, speed)
+        anchor = self._nav_route_anchor_from_carrot_man()
+        if anchor is not None:
+            lat, lon, bearing = anchor
+            carrot_man = self._service_data("carrotMan")
+            speed = max(0.0, self._finite_attr(carrot_man, "xPosSpeed", 0.0) / 3.6)
+            return (self._service_time("carrotMan"), lat, lon, bearing, speed)
+        return None
+
+    def latest_nav_route_coords(self) -> tuple[tuple[float, float], ...]:
+        """Latest navRoute polyline coordinates ((lat, lon), ...) for Mode 5 minimap."""
+        return self._nav_route_coords
 
     def _with_lane_change_effect(self, state: ClusterUiState) -> ClusterUiState:
         """ClusterHudLaneChangeEffect, ClusterHudLaneChangeEffectTrigger and ClusterHudLaneChangeColor for layout 3

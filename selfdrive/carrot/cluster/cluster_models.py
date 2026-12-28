@@ -320,6 +320,24 @@ class ClusterUiState:
     event_text: str = ""   # the comma's current alert: first line (cluster_layout.cluster_event_from_alert)
     event_detail: str = ""  # and its second line, when it has one
     event_level: str = ""  # info / warning / critical
+    # Mode 4/5 AR camera model/radar/calibration frame (cluster_ar.ArInput | None)
+    ar: object | None = None
+    # Mode 5 navigation TBT & arrival guidance (RouteGuidance | None)
+    route_guidance: RouteGuidance | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RouteGuidance:
+    turn_info: int = 0
+    turn_distance_m: float | None = None
+    road_name: str = ""
+    maneuver_label: str = ""
+    next_turn_info: int | None = None
+    next_turn_distance_m: float | None = None
+    remaining_distance_m: float | None = None
+    remaining_time_s: float | None = None
+    turn_progress: float | None = None
+    active: bool = False
 
 
 @dataclass(frozen=True, slots=True)

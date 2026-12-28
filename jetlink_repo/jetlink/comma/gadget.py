@@ -149,6 +149,7 @@ NET_FUNCTION = 'ncm.usb0'
 # written by jetlink/comma/jetlink-root.sh gadget, which the owner runs when the
 # link is on and there is no gadget: "ok", or "error: <reason>"
 GADGET_STATUS = Path("/dev/shm/jetlink-gadget")
+GADGET_MODE = Path("/dev/shm/jetlink-gadget-mode")
 # the owner's own: "error: the lender could not listen: <reason>" while nothing
 # can borrow the gadget from it, absent otherwise. Not GADGET_STATUS, which
 # root owns and every build rewrites
@@ -375,20 +376,32 @@ def wait_for_host(timeout: float, bounce=None, should_stop=None, report=None, mo
     time.sleep(HOST_POLL)
 
 
-def setup_gadget(ios: bool) -> bool:
-  """Create the gadget, for USB or iOS: there is none yet, or the setting
-  moved between the two. The script records "ok" or the reason itself, in
+def setup_gadget(ios: bool, *, with_net: bool = False) -> bool:
+  """Create the gadget, for USB, USB+NCM composite, or iOS: there is none yet, or the setting
+  moved between them. The script records "ok" or the reason itself, in
   GADGET_STATUS, so a failure here reaches the offroad alert. Off AGNOS
   there is nothing to create it with, and this is a False."""
-  if not root.run('gadget', *(['--ios'] if ios else [])):
+  flag = ['--ios'] if ios else (['--net'] if with_net else [])
+  if not root.run('gadget', *flag):
     return False
-  log.warning("jetlink: gadget set up for %s", 'iOS' if ios else 'USB')
+  label = 'iOS' if ios else ('USB+NCM' if with_net else 'USB')
+  log.warning("jetlink: gadget set up for %s", label)
   return link_configured()
 
 
-def built_for_ios() -> bool:
-  """Does the gadget carry the network function, as jetlink-root.sh gadget --ios builds it?"""
+def has_net_function() -> bool:
+  """Does the gadget carry the CDC-NCM network function alongside FunctionFS?"""
   return os.path.lexists(GADGET_PATH / 'configs' / 'c.1' / NET_FUNCTION)
+
+
+def built_for_ios() -> bool:
+  """Was the gadget built for iOS cable mode (as opposed to USB or composite USB+NCM)?"""
+  mode = read(GADGET_MODE)
+  if mode == 'ios':
+    return True
+  if mode in ('usb', 'usb+net'):
+    return False
+  return has_net_function()
 
 
 def net_up() -> bool:

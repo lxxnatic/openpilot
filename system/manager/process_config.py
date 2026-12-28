@@ -94,6 +94,12 @@ def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
   except Exception:
     return False
 
+def enable_jetson_cluster(started, params, CP: car.CarParams) -> bool:
+  try:
+    return bool(params.get_bool("JetlinkUSB")) and params.get_int("ClusterHud") in (1, 2)
+  except Exception:
+    return False
+
 def enable_comma_remote(started, params, CP: car.CarParams) -> bool:
   return os.path.isfile('/data/hl-comma-remote/enabled')
 
@@ -174,6 +180,7 @@ procs = [
   PythonProcess("carrot_server", "selfdrive.carrot.carrot_server", always_run),
   PythonProcess("cweb_push", "selfdrive.carrot.cweb_push", enable_cweb_push, enabled=not PC),
   PythonProcess("carrot_cluster", "selfdrive.carrot.cluster_autorun", enable_cluster_hud, restart_if_crash=True),
+  PythonProcess("jetson_cluster", "selfdrive.carrot.jetson_cluster", enable_jetson_cluster, enabled=TICI, restart_if_crash=True),
 
   #Xiaoge data broadcaster (conditional on ShareData param)
   PythonProcess("xiaoge_data", "selfdrive.carrot.xiaoge_data", enable_xiaoge_data),

@@ -194,6 +194,7 @@ class Owner:
     self.next_attempt = 0.0
     self.next_gadget_attempt = 0.0
     self.failed_ios: bool | None = None  # the mode whose last build failed, until one works
+    self.failed_net: bool | None = None
     self.next_worker = 0.0
     self.shutting_down = False          # the run in flight is the one asking the jetson to power off
     self.next_shutdown_run = 0.0
@@ -202,6 +203,7 @@ class Owner:
     self.configured = False             # attached, as of the last step: for the edges
     self.dialed = False                 # a phone dialed in since the last run
     self.built_ios: bool | None = None  # what the gadget was built for; None until looked at
+    self.built_net: bool | None = None  # whether CDC-NCM network is linked into configs/c.1
     self._peer: str | None = None       # the phone published as dialed in
     self.net_ready = False              # usb0 configured for this bind
     self.next_net_attempt = 0.0
@@ -331,30 +333,44 @@ class Owner:
     self.next_attempt = time.monotonic() + RECONNECT_BACKOFF
     return False
 
+  def want_usb_net(self, ios: bool) -> bool:
+    """Whether the gadget should include CDC-NCM alongside FunctionFS."""
+    if ios:
+      return True
+    fn = getattr(getattr(self.settings, 'keys', None), 'usb_net', None)
+    if fn is None:
+      return False
+    try:
+      return bool(fn(self.settings.params))
+    except Exception:
+      return False
+
   def ensure_gadget(self, ios: bool) -> bool:
     """Is there a gadget to present? Create it, for iOS or USB, if there is
     none: nothing sets it up at boot, so the owner's first step does, parked
     or onroad, and a link turned on later gets one at once."""
     if gadget.link_configured():
       return True
-    return self.build(ios)
+    return self.build(ios, with_net=self.want_usb_net(ios))
 
-  def build(self, ios: bool) -> bool:
-    """Set the gadget up for USB or iOS. A failure backs off, since the script
-    is sudo, configfs and for iOS the network; a success does not, or a switch
-    just after a build would wait out the backoff. The backoff is the failed
-    mode's: a half-built iOS gadget never delays the way back to USB, and a
-    controller another gadget holds is tried again in seconds."""
+  def build(self, ios: bool, *, with_net: bool | None = None) -> bool:
+    """Set the gadget up for USB, USB+NCM, or iOS. A failure backs off, since the script
+    is sudo, configfs and for iOS/NCM the network; a success does not, or a switch
+    just after a build would wait out the backoff."""
+    net = ios if with_net is None else (ios or with_net)
     now = time.monotonic()
-    if now < self.next_gadget_attempt and ios == self.failed_ios:
+    if now < self.next_gadget_attempt and ios == self.failed_ios and net == self.failed_net:
       return False
-    if not gadget.setup_gadget(ios):
+    if not gadget.setup_gadget(ios, with_net=net):
       self.failed_ios = ios
+      self.failed_net = net
       held = gadget.other_gadget() is not None
       self.next_gadget_attempt = now + (GADGET_HELD_RETRY if held else GADGET_SETUP_BACKOFF)
       return False
     self.failed_ios = None
+    self.failed_net = None
     self.built_ios = ios
+    self.built_net = net
     self.publish()
     return True
 
@@ -931,9 +947,10 @@ class Owner:
       self.dialed = False
       self.publish()
     self.configured = self.attached
+    if self.built_ios or self.built_net:
+      self.ensure_net()
     if not self.built_ios:
       return
-    self.ensure_net()
     if self.lender.lent:
       return   # the borrower listens for the phone; the port is its
     if self.transport is not None and self.net_ready and not self.cable.listening:
@@ -953,36 +970,35 @@ class Owner:
       self.publish()   # the phone hung up, or its borrower finished
 
   def switch_mode(self, offroad: bool, ios: bool) -> bool:
-    """Rebuild the gadget when the setting moved between USB and iOS: they are
+    """Rebuild the gadget when the setting moved between USB, USB+NCM, and iOS: they are
     different devices, and the rebuild is an unplug. True when this step went
     on it.
 
-    A switch waits for the car to park: the panels lock the setting while
-    driving, and one written some other way waits too. Building the mode that
-    is set is never held back, onroad included. Parked, leaving iOS is not held
-    back either: an iOS gadget lends nobody the endpoint files (cable_mode), so
-    nothing of a borrower's is under the rebuild, and a borrower waiting for a
-    phone that never dials, or a run stuck with a silent one, kept the comma on
-    iOS until a power cycle. Entering iOS unplugs a USB host whose endpoint
-    files may be lent, so it waits for nobody to be on the link, except a run
-    of ours, which is stopped.
-
-    What is built is learned once, onroad too: an iOS gadget taken for USB
-    would lend a phone the endpoint files."""
+    A switch waits for the car to park so a drive is never interrupted.
+    """
+    want_net = self.want_usb_net(ios)
     if self.built_ios is None:
-      self.built_ios = gadget.built_for_ios() if gadget.link_configured() else ios
+      configured = gadget.link_configured()
+      self.built_ios = gadget.built_for_ios() if configured else ios
+      self.built_net = gadget.has_net_function() if configured else want_net
       self.publish()
+    elif self.built_net is None:
+      self.built_net = gadget.has_net_function() if gadget.link_configured() else want_net
     # a failed build of the other mode left the gadget half built: build the
     # set mode again. A failure of the set mode itself is build()'s to retry
-    half_built = self.failed_ios is not None and self.failed_ios != ios
-    if ios == self.built_ios and not half_built:
+    half_built = (
+      (self.failed_ios is not None and self.failed_ios != ios)
+      or (self.failed_net is not None and self.failed_net != want_net)
+    )
+    if ios == self.built_ios and want_net == self.built_net and not half_built:
       return False
-    if ios != self.built_ios:
+    mode_changed = (ios != self.built_ios) or (want_net != self.built_net)
+    if mode_changed:
       # the way out of iOS whose USB build failed is retried onroad too: held
       # for the drive, the comma would sit on iOS waiting for a phone
       if not offroad and not (not ios and self.failed_ios is False):
         return False
-      if ios:
+      if ios or want_net != self.built_net:
         if self.worker_running():
           if self.shutting_down:
             return False   # the run asking the jetson to power off finishes first
@@ -996,18 +1012,19 @@ class Owner:
           # gadget from under it, so it waits for the borrower to let go, when
           # the kernel unbinds
           if not self.switch_waiting:
-            gadget.log.warning("jetlink: the setting is now iOS; the gadget is still bound for a borrower "
+            gadget.log.warning("jetlink: gadget mode changed; still bound for a borrower "
                                "from before this owner, rebuilding it once that lets go")
             self.switch_waiting = True
           return False
     self.switch_waiting = False
-    if time.monotonic() < self.next_gadget_attempt and ios == self.failed_ios:
+    if time.monotonic() < self.next_gadget_attempt and ios == self.failed_ios and want_net == self.failed_net:
       return True   # this mode's last build failed; build() says when to try again
     self.stop_worker()   # bounded: WORKER_GRACE, then SIGKILL
-    gadget.log.warning("jetlink: the setting is now %s, rebuilding the gadget", 'iOS' if ios else 'USB')
+    label = 'iOS' if ios else ('USB+NCM' if want_net else 'USB')
+    gadget.log.warning("jetlink: the setting is now %s, rebuilding the gadget", label)
     self.close_link()
     self.dialed = False
-    self.build(ios)
+    self.build(ios, with_net=want_net)
     return True
 
   def adopt(self) -> None:

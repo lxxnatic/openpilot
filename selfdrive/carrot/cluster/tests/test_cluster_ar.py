@@ -1,0 +1,326 @@
+"""Unit tests for Modes 4 & 5 AR camera HUD, Mode 5 TBT/minimap, Jetson bridge protocol, and JetLink USB+NCM."""
+from __future__ import annotations
+
+from dataclasses import replace
+import math
+import socket
+import sys
+from pathlib import Path
+import types
+
+import numpy as np
+import pytest
+
+BUNDLE = Path(__file__).resolve().parents[1]
+ROOT = BUNDLE.parents[2]
+JETSON_TOOLS = ROOT / "tools" / "jetson_cluster"
+JETLINK_REPO = ROOT / "jetlink_repo"
+for _p in (BUNDLE, JETSON_TOOLS, JETLINK_REPO, ROOT):
+  if str(_p) not in sys.path:
+    sys.path.insert(0, str(_p))
+
+import cluster_ar as AR
+import cluster_jetson_protocol as PROTO
+import cluster_layout3 as L3
+import cluster_map as MAP
+from cluster_models import PhoneMediaInfo, RouteGuidance, SimulatorInput
+from cluster_simulator import ClusterSimulator
+
+
+def _sample_ar_input(frame_id: int = 100, t: float = 10.0, lead_d: float | None = 18.0, stop: float | None = None) -> AR.ArInput:
+  xs = np.linspace(0.0, 90.0, 33)
+  path = (xs, np.zeros_like(xs), np.zeros_like(xs))
+  lanes = tuple((xs, np.full_like(xs, y), np.zeros_like(xs)) for y in (-5.0, -1.75, 1.75, 5.0))
+  probs = (0.3, 0.95, 0.92, 0.25)
+  lead = (lead_d, 0.2, -3.5) if lead_d is not None else None
+  return AR.ArInput(
+    frame_id=frame_id,
+    t=t,
+    path=path,
+    lanes=lanes,
+    probs=probs,
+    rpy=(0.002, -0.015, 0.004),
+    height=1.34,
+    speed=22.0,
+    yaw_rate=0.01,
+    side_speed=0.05,
+    lead=lead,
+    lead_middle=0.1,
+    stop=stop,
+    yaw_known=True,
+  )
+
+
+def test_ar_camera_focal_and_comma_default_disabled():
+  assert AR.FOCAL[(1344, 760)] == pytest.approx(1141.5)
+  assert AR.FOCAL[(1928, 1208)] == pytest.approx(2648.0)
+  assert AR.open_video is None, "comma must never open AR video by default"
+
+
+def test_ar_input_json_roundtrip():
+  src = _sample_ar_input(frame_id=42, t=123.456789, lead_d=14.2, stop=24.5)
+  encoded = AR.ar_input_to_dict(src)
+  assert encoded is not None
+  restored = AR.ar_input_from_dict(encoded)
+  assert restored is not None
+  assert restored.frame_id == 42
+  assert restored.t == pytest.approx(123.456789, abs=1e-5)
+  assert restored.probs == pytest.approx(src.probs, abs=1e-3)
+  assert restored.rpy == pytest.approx(src.rpy, abs=1e-4)
+  assert restored.lead == pytest.approx(src.lead, abs=1e-2)
+  assert restored.lead_middle == pytest.approx(0.1, abs=1e-2)
+  assert restored.stop == pytest.approx(24.5, abs=1e-1)
+  assert restored.yaw_known is True
+  assert len(restored.lanes) == 4 and len(restored.path) == 3
+
+
+def test_road_filter_prediction_lead_and_stop_line():
+  rf = AR.RoadFilter()
+  road1 = rf.update(_sample_ar_input(frame_id=1, t=1.0, lead_d=None, stop=30.0))
+  assert road1.lanes.shape == (4, AR.POINTS)
+  assert road1.stop_alpha == 0.0   # needs STOP_CONFIRM_S = 0.3 s
+  for i in range(2, 12):
+    road = rf.update(_sample_ar_input(frame_id=i, t=1.0 + i * 0.05, lead_d=None, stop=max(5.0, 30.0 - i * 1.0)))
+  assert road.stop_alpha > 0.0
+  # Extrapolated view slightly ahead of last frame
+  pred = rf.at(1.0 + 11 * 0.05 + 0.04)
+  assert pred is not None and pred.stop < road.stop
+
+
+def test_steady_detects_vertical_shift():
+  rng = np.random.default_rng(7)
+  base = np.repeat(rng.integers(20, 230, size=(760, 1), dtype=np.uint8), 1344, axis=1)
+  steady = AR.Steady()
+  assert steady.update(base, 0.05) == 0.0
+  shifted = np.roll(base, 4, axis=0)
+  off = steady.update(shifted, 0.05)
+  assert 2.0 < off < 6.0
+
+
+def test_flow_hold_and_settle():
+  flow = AR.Flow()
+  until = 0.0
+  settled = False
+  for i in range(30):
+    t = 10.0 + i * 0.05
+    until, settled = flow.came(t, t, t + 0.04)
+  assert until > 11.45
+  assert settled is True
+  # Stale jump breaks settled state
+  _, settled_after = flow.came(13.0, 12.0, 13.5)
+  assert settled_after is False
+
+
+def test_alert_light_supports_event_level():
+  assert AR.alert_light(None, "critical", "Take over") == "red"
+  assert AR.alert_light(None, "warning", "FCW warning") == "red"
+  assert AR.alert_light(None, "warning", "Pay attention") == "orange"
+  assert AR.alert_light(None, "info", "Engaged") is None
+
+
+def test_map_tile_place_and_route_only_minimap():
+  seoul = MAP.tile_place(37.5665, 126.9780)
+  assert 0.0 < seoul[0] < MAP.TILES and 0.0 < seoul[1] < MAP.TILES
+  road_map = MAP.RoadMap()
+  assert not road_map.known(seoul)
+  p2 = MAP.tile_place(37.5680, 126.9780)
+  road_map.route = np.array([seoul, p2], dtype=float)
+  assert road_map.known(seoul), "route-only polyline should allow Mode 5 minimap without offline map tiles"
+  car = MAP.CarOnMap()
+  assert car.update(MAP.Here(10.0, seoul, 37.5665, 0.0, 12.0, 10.0), 10.0, 10.0, 12.0, 0.0, road_map.route)
+  ahead = MAP.route_ahead(car, road_map.route)
+  assert ahead is not None and len(ahead) >= 2
+
+
+def test_mode5_route_guidance_logic_and_animator():
+  carrot_man = types.SimpleNamespace(
+    activeCarrot=2,
+    xTurnInfo=2,
+    xDistToTurn=245,
+    nGoPosDist=12400,
+    nGoPosTime=900,
+    szTBTMainText="테헤란로",
+  )
+  nav_inst = types.SimpleNamespace(
+    maneuverDistance=245.0,
+    distanceRemaining=12400.0,
+    timeRemaining=900.0,
+    maneuverPrimaryText="테헤란로",
+    maneuverSecondaryText="강남역 방면",
+    maneuverType="turn",
+    maneuverModifier="right",
+    allManeuvers=[
+      types.SimpleNamespace(distance=245.0, type="turn", modifier="right"),
+      types.SimpleNamespace(distance=680.0, type="turn", modifier="left"),
+    ],
+  )
+  g = L3.route_guidance_from_messages(carrot_man, nav_inst)
+  assert g is not None and L3.guidance_visible(g)
+  assert L3.turn_icon_kind(g.turn_info) == "right"
+  assert g.road_name == "테헤란로" and g.maneuver_label == "강남역 방면"
+  assert g.next_turn_info == 1 and g.next_turn_distance_m == pytest.approx(680.0)
+  assert L3.format_turn_distance(245) == ("250", "m")
+  assert L3.format_turn_distance(12400) == ("12", "km")
+  eta, dist = L3.format_arrival_parts(g, epoch_s=0.0, is_metric=True)
+  assert eta == "도착 09:15 (15분)"
+  assert dist == "12 km"
+
+  anim = L3.Layout3Animator(seed=1)
+  base = ClusterSimulator().update(SimulatorInput(), 0.05)
+  v0 = anim.update(replace(base, route_guidance=None), 1.0)
+  assert v0.nav == 0.0 and v0.guidance is None
+  v1 = anim.update(replace(base, route_guidance=g), 1.2)
+  assert 0.0 < v1.nav < 1.0 and v1.guidance == g
+  v2 = anim.update(replace(base, route_guidance=g), 1.4)
+  assert v2.nav == 1.0 and v2.guidance == g
+  v3 = anim.update(replace(base, route_guidance=None), 1.6)
+  assert 0.0 < v3.nav < 1.0 and v3.guidance == g
+  v4 = anim.update(replace(base, route_guidance=None), 1.8)
+  assert v4.nav == 0.0 and v4.guidance is None
+
+
+def test_ar_mixin_safe_fallback_when_open_video_is_none(monkeypatch):
+  """When AR.open_video is None (on comma), Modes 4 & 5 stay at amount == 0.0 (Mode 3 fallback)."""
+  if "pyray" not in sys.modules:
+    fake_rl = types.ModuleType("pyray")
+    monkeypatch.setitem(sys.modules, "pyray", fake_rl)
+  import cluster_ar_draw as ARD
+
+  class DummyRenderer(ARD.ArDrawMixin):
+    def _l3_now(self):
+      return 10.0
+
+  r = DummyRenderer()
+  r.set_ar_mode(True, navi=True)
+  assert r.ar_mode is True and r.ar_navi_mode is True
+  assert r.ar_possible is False
+  r._ar_begin(ClusterSimulator().update(SimulatorInput(), 0.05))
+  assert r._ar_amount() == 0.0
+  assert r._ar_map_amount() == 0.0
+  assert r._ar_curtain(False) is True
+
+  r.set_ar_mode(True, navi=False)
+  assert r.ar_mode is True and r.ar_navi_mode is False
+
+
+def test_jetson_protocol_framing_and_roundtrips():
+  s1, s2 = socket.socketpair()
+  try:
+    base = ClusterSimulator().update(SimulatorInput(), 0.05)
+    media = PhoneMediaInfo(title="Starlight", artist="Muse", art_hash="abc123", art_mime="image/jpeg", art_base64="AAAA")
+    guidance = RouteGuidance(turn_info=1, turn_distance_m=180.0, road_name="강남대로", active=True)
+    ar = _sample_ar_input(frame_id=7, t=55.5)
+    state = replace(base, speed_kph=82.5, cruise_kph=90, cruise_display_state="engaged",
+                    phone_media=media, route_guidance=guidance, ar=ar)
+    meta = {"display_mode": 5, "theme": "dark", "brightness": 75, "is_onroad": True, "is_metric": True, "sent_boot": 55.6}
+
+    # Album art sent once out-of-band, then snapshot references hash
+    PROTO.send_frame(s1, PROTO.MSG_MEDIA_ART, PROTO.pack_media_art("abc123", "image/jpeg", "AAAA"))
+    PROTO.send_frame(s1, PROTO.MSG_SNAPSHOT, PROTO.snapshot_to_payload(state, meta))
+    PROTO.send_frame(s1, PROTO.MSG_ROAD_HEVC, PROTO.pack_road_hevc(7, 55.5, 1344, 760, True, b"\x00\x00\x00\x01\x40\x01", 8))
+    PROTO.send_frame(s1, PROTO.MSG_MAP_HERE, PROTO.pack_map_here(55.5, 37.5665, 126.9780, 90.0, 22.0))
+    PROTO.send_frame(s1, PROTO.MSG_MAP_WAY, PROTO.pack_map_way([(37.5665, 126.9780), (37.5680, 126.9790)]))
+    PROTO.send_frame(s2, PROTO.MSG_CLIENT_STATUS, PROTO.pack_client_status(PROTO.CLIENT_STATUS_AR_READY))
+
+    art_cache = {}
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_MEDIA_ART
+    ah, am, ab = PROTO.unpack_media_art(payload)
+    art_cache[ah] = (am, ab)
+
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_SNAPSHOT
+    dec_state, dec_meta = PROTO.snapshot_from_payload(payload, art_cache=art_cache)
+    assert dec_meta["display_mode"] == 5 and dec_meta["is_onroad"] is True
+    assert dec_state.speed_kph == pytest.approx(82.5)
+    assert dec_state.phone_media is not None and dec_state.phone_media.art_base64 == "AAAA"
+    assert dec_state.route_guidance == guidance
+    assert isinstance(dec_state.ar, AR.ArInput) and dec_state.ar.frame_id == 7
+
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_ROAD_HEVC
+    fid, t_eof, w, h, key, flags, data = PROTO.unpack_road_hevc(payload)
+    assert (fid, w, h, key, flags) == (7, 1344, 760, True, 8)
+    assert t_eof == pytest.approx(55.5) and data.startswith(b"\x00\x00\x00\x01")
+
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_MAP_HERE
+    assert PROTO.unpack_map_here(payload) == pytest.approx((55.5, 37.5665, 126.9780, 90.0, 22.0))
+
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_MAP_WAY
+    assert PROTO.unpack_map_way(payload) == [(37.5665, 126.9780), (37.5680, 126.9790)]
+
+    kind, payload = PROTO.read_frame(s1)
+    assert kind == PROTO.MSG_CLIENT_STATUS
+    assert PROTO.unpack_client_status(payload) == PROTO.CLIENT_STATUS_AR_READY
+  finally:
+    s1.close()
+    s2.close()
+
+
+def test_jetson_road_video_hub_session_and_map():
+  from jetson_road_video import JetsonRoadVideoHub
+
+  hub = JetsonRoadVideoHub()
+  hub.push_clock(100.0, 250.0)
+  assert hub.shift == pytest.approx(150.0)
+  hub.push_map_here(100.0, 37.5665, 126.9780, 45.0, 10.0)
+  hub.push_map_way([(37.5665, 126.9780), (37.5690, 126.9800)])
+  assert hub.map.at is not None and len(hub.map.route) == 2
+
+  session = hub.attach(pictures=True)
+  assert session.shift == pytest.approx(150.0)
+  assert session.map is hub.map
+  session.close()
+  assert session.failed is True
+  assert hub.failed is False, "closing a display session must not tear down the receiver hub"
+  hub.close()
+
+
+def test_jetlink_composite_usb_net_detection(tmp_path, monkeypatch):
+  from jetlink.comma import gadget
+
+  mode_file = tmp_path / "jetlink-gadget-mode"
+  fake_gadget = tmp_path / "jetlink"
+  fake_ncm = fake_gadget / "configs" / "c.1" / gadget.NET_FUNCTION
+  fake_ncm.parent.mkdir(parents=True)
+  monkeypatch.setattr(gadget, "GADGET_MODE", mode_file)
+  monkeypatch.setattr(gadget, "GADGET_PATH", fake_gadget)
+
+  # Composite usb+net: has NCM network function, NOT iOS cable mode!
+  fake_ncm.mkdir()
+  mode_file.write_text("usb+net\n")
+  assert gadget.has_net_function() is True
+  assert gadget.built_for_ios() is False
+
+  # Pure iOS mode
+  mode_file.write_text("ios\n")
+  assert gadget.has_net_function() is True
+  assert gadget.built_for_ios() is True
+
+  # Plain USB (no NCM)
+  fake_ncm.rmdir()
+  mode_file.write_text("usb\n")
+  assert gadget.has_net_function() is False
+  assert gadget.built_for_ios() is False
+
+
+def test_lxxnatic_keys_usb_net():
+  from openpilot import jetlink_adapter
+
+  cls = jetlink_adapter._adapter_class()
+  usb_net = cls.KEYS.usb_net
+
+  class StubParams:
+    def __init__(self, vals):
+      self.vals = vals
+
+    def get_int(self, key):
+      return self.vals.get(key)
+
+  assert usb_net(StubParams({"ClusterHud": 1, "ClusterHudDisplayMode": 4})) is True
+  assert usb_net(StubParams({"ClusterHud": 2, "ClusterHudDisplayMode": 5})) is True
+  assert usb_net(StubParams({"ClusterHud": 1, "ClusterHudDisplayMode": None})) is True
+  assert usb_net(StubParams({"ClusterHud": 1, "ClusterHudDisplayMode": 0})) is False
+  assert usb_net(StubParams({"ClusterHud": 0, "ClusterHudDisplayMode": 4})) is False

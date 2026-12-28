@@ -100,6 +100,12 @@ def _adapter_class():
         from openpilot.jetlink_update import request_in_park
         request_in_park(adapter())
 
+    @staticmethod
+    def usb_net(params):
+      hud = params.get_int("ClusterHud")
+      mode = params.get_int("ClusterHudDisplayMode")
+      return hud in (1, 2) and mode != 0
+
     park_service = staticmethod(park.servicing)
     park_request = staticmethod(park.pending)
     park_done = staticmethod(park.complete)

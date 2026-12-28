@@ -136,8 +136,30 @@ class Layout3DrawMixin(ParkDrawMixin):
       except Exception:
         pass
     self._close_park_resources()
+    self._ar_close()
     self.__dict__.pop("_l3_anim", None)
     self.__dict__.pop("_l3_parking", None)
+
+  # Overridden by ArDrawMixin in ClusterUiRenderer (no-op fallbacks keep Layout3DrawMixin standalone-safe).
+  ar_navi_mode = False
+
+  def _ar_begin(self, state: ClusterUiState) -> None:
+    return None
+
+  def _ar_close(self) -> None:
+    return None
+
+  def _ar_amount(self) -> float:
+    return 0.0
+
+  def _ar_map_amount(self) -> float:
+    return 0.0
+
+  def _ar_curtain(self, collision: bool) -> bool:
+    return True
+
+  def _ar_leave(self, driving: float) -> None:
+    return None
 
   def _l3_measure(self, text: str, size: float, weight: str, spacing_em: float = 0.0) -> tuple[float, float]:
     if not text:
@@ -277,15 +299,39 @@ class Layout3DrawMixin(ParkDrawMixin):
     park = parking.update(state.gear_text, now)
     if self.__dict__.get("_l3_park_failed"):
       park = None   # it could not be drawn: the driving layout stays
+    self._ar_begin(state)
+    if park is not None:
+      self._ar_leave(1.0 - park.alpha)
+    camera = self._ar_amount()
     rl.clear_background(rl.Color(*L3.BG))
     self._l3_scale = (self.width / L3.DESIGN_W, self.height / L3.PANEL_H)
     rl.rl_push_matrix()
     rl.rl_scalef(self._l3_scale[0], self._l3_scale[1], 1.0)
     try:
       if park is None or park.alpha < 1.0:   # the settled park screen covers it
-        for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.left", self._l3_left),
-                         ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock), ("l3.music", self._l3_music),
-                         ("l3.curtain", self._l3_curtain)):
+        if camera > 0.0:
+          self._draw_ambient_step("l3.ar", lambda: self._ar_scene(state, view, camera))
+        self._draw_ambient_step("l3.engage", lambda: self._l3_engage(state, view))
+        if camera < 1.0:
+          bsd_view = view if camera <= 0.0 else L3.Layout3View(
+            view.t, view.lane_side, view.lane_phase, view.collision, view.pulse,
+            view.bsd_left * (1.0 - camera), view.bsd_right * (1.0 - camera),
+            view.engage, view.sign, view.sign_alpha,
+            lane_effect=view.lane_effect, star_travel=view.star_travel, star_sweep=view.star_sweep,
+            sparks=view.sparks, signal_side=view.signal_side, lane_color=view.lane_color,
+            guidance=view.guidance, nav=view.nav,
+          )
+          self._draw_ambient_step("l3.bsd", lambda: self._l3_bsd(state, bsd_view))
+        steps = [
+          ("l3.left", self._l3_left),
+          ("l3.sign", self._l3_sign),
+          ("l3.clock", self._l3_clock),
+          ("l3.music", self._l3_music),
+        ]
+        if self.ar_navi_mode:
+          steps.extend((("l3.turn", self._l3_turn), ("l3.route", self._l3_route)))
+        steps.append(("l3.curtain", self._l3_curtain))
+        for name, fn in steps:
           self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
         # no alert banner: this screen shows no comma event in the middle
       if park is not None:
@@ -299,6 +345,13 @@ class Layout3DrawMixin(ParkDrawMixin):
     self._l3_park_failed = False
 
   def _l3_engage(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    camera = self._ar_amount()
+    if camera > 0.0:
+      self._ar_engage(state, view, camera)
+      return
+    self._l3_engage_light(view)
+
+  def _l3_engage_light(self, view: L3.Layout3View) -> None:
     if view.engage <= 0.0:
       return
     bottom = L3.PANEL_H
@@ -503,6 +556,10 @@ class Layout3DrawMixin(ParkDrawMixin):
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View | None, alpha: float = 1.0) -> None:
+    if self.ar_navi_mode and view is not None and view.nav > 0.0:
+      alpha *= 1.0 - view.nav
+    if alpha <= 0.01:
+      return
     text = L3.clock_text(self._l3_epoch())
     self._l3_text(text, L3.DESIGN_W * 0.5, _oy(L3.CLOCK_CY), 42.0, L3.with_alpha(L3.WHITE, alpha), "regular",
                   spacing_em=0.03)
@@ -513,6 +570,10 @@ class Layout3DrawMixin(ParkDrawMixin):
   def _l3_music(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     song = L3.music(state)
     if song is None:
+      return
+    small = self._ar_map_amount()
+    if small > 0.0:
+      self._ar_music(state, view, song, small)
       return
     title, artist = song
     cx = L3.MUSIC_CX
@@ -542,19 +603,21 @@ class Layout3DrawMixin(ParkDrawMixin):
     rl.draw_rectangle_rec(rl.Rectangle(x + size * 0.44 + size * 0.055, y + size * 0.30, size * 0.12, size * 0.04),
                           rl.Color(226, 232, 240, 230))
 
-  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float) -> None:
+  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float,
+                  box_w: float | None = None, align: str = "center") -> None:
     if not text:
       return
+    limit = float(L3.MUSIC_W if box_w is None else box_w)
     width, _ = self._l3_measure(text, size, weight)
-    offset = L3.marquee(width, L3.MUSIC_W, t)
+    offset = L3.marquee(width, limit, t)
     if offset is None:
-      self._l3_text(text, cx, cy, size, color, weight)
+      self._l3_text(text, cx, cy, size, color, weight, anchor="left" if align == "left" else "center")
       return
-    left = cx - L3.MUSIC_W * 0.5
+    left = cx if align == "left" else cx - limit * 0.5
     sx, sy = self._l3_scale
     line_h = size * 1.3
     rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
-                          int(round(L3.MUSIC_W * sx)), int(round(line_h * sy)))
+                          int(round(limit * sx)), int(round(line_h * sy)))
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
       self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
@@ -603,9 +666,169 @@ class Layout3DrawMixin(ParkDrawMixin):
     self.__dict__["_l3_cover"] = (art_hash, texture)
     return texture
 
+  # --- Mode 5 navigation TBT & arrival strip -----------------------------------------------------------------------
+  def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    guidance = view.guidance
+    a = float(view.nav)
+    if guidance is None or a <= 0.01:
+      return
+    metric = bool(getattr(self, "is_metric", True))
+    ar = self.__dict__.get("_ar")
+    live_dist = ar.turn[0] if ar is not None and getattr(ar, "turn", None) is not None else guidance.turn_distance_m
+    dist_val, dist_unit = L3.format_turn_distance(live_dist, is_metric=metric)
+    road = (guidance.road_name or "").strip()
+    label = (guidance.maneuver_label or L3.turn_label_ko(guidance.turn_info) or "").strip()
+    if not dist_val and not road and not label:
+      return
+
+    w, h, r = L3.TBT_W, L3.TBT_H, L3.TBT_R
+    has_next = guidance.next_turn_info is not None and (guidance.next_turn_distance_m or 0.0) > 0.0
+    total_w = w + (12.0 + L3.NEXT_TAB_W if has_next else 0.0)
+    x0 = (L3.DESIGN_W - total_w) * 0.5
+    y0 = L3.TBT_Y
+    cy = y0 + h * 0.5
+
+    self._l3_rounded(x0, y0, w, h, r, fill=L3.with_alpha(L3.CARD_FILL, a),
+                     line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.2)
+
+    icon_cx = x0 + L3.TBT_PAD + L3.TBT_ICON * 0.5
+    self._l3_turn_icon(L3.turn_icon_kind(guidance.turn_info), icon_cx, cy - 2.0, L3.TBT_ICON,
+                       L3.with_alpha(L3.WHITE, a))
+
+    dist_x = x0 + L3.TBT_PAD + L3.TBT_ICON + 18.0
+    text_x = dist_x
+    if dist_val:
+      val_w, _ = self._l3_measure(dist_val, L3.TBT_VALUE_SIZE, "semibold_num", -0.03)
+      unit_w, _ = self._l3_measure(dist_unit, L3.TBT_UNIT_SIZE, "medium")
+      baseline = cy + (L3_ASCENT - 0.5) * L3.TBT_VALUE_SIZE * L3_EM_TO_RAYLIB - 2.0
+      white = L3.with_alpha(L3.WHITE, a)
+      muted = L3.with_alpha(L3.TEXT_MUTED, a)
+      self._l3_text_baseline(dist_val, dist_x, baseline, L3.TBT_VALUE_SIZE, white, "semibold_num", -0.03)
+      self._l3_text_baseline(dist_unit, dist_x + val_w + 4.0, baseline, L3.TBT_UNIT_SIZE, muted, "medium")
+      text_x = dist_x + max(126.0, val_w + unit_w + 22.0)
+
+    box_w = max(80.0, (x0 + w - L3.TBT_PAD) - text_x)
+    if road and label and road != label:
+      self._l3_marquee(road, text_x, cy - 15.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.WHITE, a), "semibold", view.t,
+                       box_w=box_w, align="left")
+      self._l3_marquee(label, text_x, cy + 19.0, L3.TBT_LABEL_SIZE, L3.with_alpha(L3.TEXT_MUTED, a), "regular", view.t,
+                       box_w=box_w, align="left")
+    elif road or label:
+      self._l3_marquee(road or label, text_x, cy - 2.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.WHITE, a), "semibold", view.t,
+                       box_w=box_w, align="left")
+
+    prog = guidance.turn_progress
+    if prog is not None and 0.0 < prog <= 1.0:
+      bar_x = x0 + r
+      bar_w = w - 2.0 * r
+      bar_y = y0 + h - L3.TBT_BAR_H - 4.0
+      self._l3_pill(bar_x, bar_y, bar_w, L3.TBT_BAR_H, fill=L3.with_alpha(L3.TRACK, a))
+      self._l3_pill(bar_x, bar_y, max(L3.TBT_BAR_H, bar_w * prog), L3.TBT_BAR_H, fill=L3.with_alpha(L3.NAV_ACCENT, a))
+
+    if has_next:
+      nx = x0 + w + 12.0
+      ny = y0 + (h - L3.NEXT_TAB_H) * 0.5
+      ncx = nx + 34.0
+      ncy = ny + L3.NEXT_TAB_H * 0.5
+      self._l3_rounded(nx, ny, L3.NEXT_TAB_W, L3.NEXT_TAB_H, L3.NEXT_TAB_R,
+                       fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.0)
+      self._l3_turn_icon(L3.turn_icon_kind(guidance.next_turn_info), ncx, ncy, L3.NEXT_TURN_ICON,
+                         L3.with_alpha(L3.NAV_ACCENT, a))
+      nv, nu = L3.format_turn_distance(guidance.next_turn_distance_m, is_metric=metric)
+      self._l3_text("다음", nx + 60.0, ny + 16.0, 15.0, L3.with_alpha(L3.TEXT_MUTED, a), "regular", anchor="left")
+      if nv:
+        self._l3_text(f"{nv}{nu}", nx + 60.0, ny + 37.0, 21.0, L3.with_alpha(L3.WHITE, a), "semibold_num", anchor="left")
+
+  def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    guidance = view.guidance
+    a = float(view.nav)
+    if guidance is None or a <= 0.01:
+      return
+    metric = bool(getattr(self, "is_metric", True))
+    eta_text, dist_text = L3.format_arrival_parts(guidance, self._l3_epoch(), is_metric=metric)
+    if not eta_text and not dist_text:
+      return
+    eta_w = self._l3_measure(eta_text, 22.0, "semibold")[0] if eta_text else 0.0
+    dist_w = self._l3_measure(dist_text, 22.0, "semibold_num")[0] if dist_text else 0.0
+    sep_w = 24.0 if (eta_text and dist_text) else 0.0
+    content_w = eta_w + sep_w + dist_w
+    pill_w = max(210.0, min(L3.ROUTE_W, content_w + 52.0))
+    x0 = L3.ROUTE_CX - pill_w * 0.5
+    y0 = L3.ROUTE_Y
+    cy = y0 + L3.ROUTE_H * 0.5
+    self._l3_rounded(x0, y0, pill_w, L3.ROUTE_H, L3.ROUTE_R,
+                     fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.0)
+    tx = L3.ROUTE_CX - content_w * 0.5
+    if eta_text:
+      self._l3_text(eta_text, tx, cy, 22.0, L3.with_alpha(L3.WHITE, a), "semibold", anchor="left")
+      tx += eta_w
+    if eta_text and dist_text:
+      self._l3_text("·", tx + sep_w * 0.5, cy, 22.0, L3.with_alpha(L3.TEXT_MUTED, a), "semibold", anchor="center")
+      tx += sep_w
+    if dist_text:
+      self._l3_text(dist_text, tx, cy, 22.0, L3.with_alpha(L3.NAV_ACCENT, a), "semibold_num", anchor="left")
+
+  def _l3_turn_icon(self, kind: str, cx: float, cy: float, size: float, color) -> None:
+    """Crisp vector turn maneuver arrow rendered directly in raylib (no external PNG assets needed)."""
+    s = size * 0.5
+    thick = max(3.5, size * 0.14)
+    c = rl.Color(*color)
+
+    def seg(x1: float, y1: float, x2: float, y2: float) -> None:
+      rl.draw_line_ex(rl.Vector2(cx + x1 * s, cy + y1 * s), rl.Vector2(cx + x2 * s, cy + y2 * s), thick, c)
+      rl.draw_circle_v(rl.Vector2(cx + x1 * s, cy + y1 * s), thick * 0.5, c)
+      rl.draw_circle_v(rl.Vector2(cx + x2 * s, cy + y2 * s), thick * 0.5, c)
+
+    def head(tip_x: float, tip_y: float, dx: float, dy: float) -> None:
+      mag = math.hypot(dx, dy) or 1.0
+      ux, uy = dx / mag, dy / mag
+      px, py = -uy, ux
+      hl, hw = s * 0.44, s * 0.34
+      tx, ty = cx + tip_x * s, cy + tip_y * s
+      bx, by = tx - ux * hl, ty - uy * hl
+      self._l3_polygon(((tx, ty), (bx + px * hw, by + py * hw), (bx - px * hw, by - py * hw)), color)
+
+    if kind == "left":
+      seg(0.28, 0.78, 0.28, -0.15)
+      seg(0.28, -0.15, -0.35, -0.15)
+      head(-0.74, -0.15, -1.0, 0.0)
+    elif kind == "right":
+      seg(-0.28, 0.78, -0.28, -0.15)
+      seg(-0.28, -0.15, 0.35, -0.15)
+      head(0.74, -0.15, 1.0, 0.0)
+    elif kind == "slight_left":
+      seg(0.25, 0.78, 0.25, 0.12)
+      seg(0.25, 0.12, -0.26, -0.40)
+      head(-0.56, -0.70, -0.707, -0.707)
+    elif kind == "slight_right":
+      seg(-0.25, 0.78, -0.25, 0.12)
+      seg(-0.25, 0.12, 0.26, -0.40)
+      head(0.56, -0.70, 0.707, -0.707)
+    elif kind == "uturn":
+      seg(0.32, 0.76, 0.32, -0.30)
+      seg(0.32, -0.30, -0.30, -0.30)
+      seg(-0.30, -0.30, -0.30, 0.22)
+      head(-0.30, 0.64, 0.0, 1.0)
+    elif kind == "roundabout":
+      rl.draw_ring(rl.Vector2(cx, cy - s * 0.05), s * 0.34, s * 0.56, 0.0, 360.0, 28, c)
+      seg(0.0, 0.82, 0.0, 0.44)
+      head(0.0, -0.82, 0.0, -1.0)
+    elif kind == "tollgate":
+      self._l3_rounded(cx - s * 0.85, cy - s * 0.58, s * 1.70, s * 1.16, s * 0.28, line=color, line_width=max(2.5, thick * 0.55))
+      self._l3_text("TG", cx, cy, size * 0.46, color, "bold")
+    elif kind == "arrive":
+      rl.draw_circle_v(rl.Vector2(cx, cy - s * 0.18), s * 0.42, c)
+      rl.draw_circle_v(rl.Vector2(cx, cy - s * 0.18), s * 0.18, rl.Color(*L3.CARD_FILL))
+      self._l3_polygon(((cx - s * 0.34, cy - s * 0.02), (cx + s * 0.34, cy - s * 0.02), (cx, cy + s * 0.78)), color)
+    else:  # straight
+      seg(0.0, 0.78, 0.0, -0.34)
+      head(0.0, -0.78, 0.0, -1.0)
+
   def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Along the top of the signalled half: the red bar while signalling into an occupied blind spot (a turn signal
     is enough), else the lane change effect when ClusterHudLaneChangeEffectTrigger runs it, in view.lane_color."""
+    if not self._ar_curtain(view.collision):
+      return
     if view.collision and view.signal_side is not None:
       x0 = 0.0 if view.signal_side == "left" else L3.DESIGN_W * 0.5
       body, bar = L3.collision_bar_stops(view.pulse)
