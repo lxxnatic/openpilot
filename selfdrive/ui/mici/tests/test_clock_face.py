@@ -62,8 +62,8 @@ def _grouped_texts(calls):
   return [(g['text'], g['color']) for g in groups]
 
 
-def _grouped_text_spans(calls, rl):
-  """Group consecutive draw_text_ex calls sharing (y, size, color) and return dict[text -> (x0, x1, color)]."""
+def _grouped_text_span_list(calls, rl):
+  """Group consecutive draw_text_ex calls sharing (y, size, color) into [(text, x0, x1, size, color)]."""
   groups = []
   for c in calls:
     if c[0] != 'draw_text_ex':
@@ -76,7 +76,12 @@ def _grouped_text_spans(calls, rl):
       groups[-1]['x1'] = max(groups[-1]['x1'], pos[0] + adv)
     else:
       groups.append({'text': text, 'y': pos[1], 'size': size, 'color': color, 'x0': pos[0], 'x1': pos[0] + adv})
-  return {g['text']: (g['x0'], g['x1'], g['color']) for g in groups}
+  return [(g['text'], g['x0'], g['x1'], g['size'], g['color']) for g in groups]
+
+
+def _grouped_text_spans(calls, rl):
+  """Group consecutive draw_text_ex calls sharing (y, size, color) and return dict[text -> (x0, x1, color)]."""
+  return {txt: (x0, x1, color) for txt, x0, x1, _size, color in _grouped_text_span_list(calls, rl)}
 
 
 def _kst_ts(year, month, day, hour, minute, second=0):
@@ -221,19 +226,24 @@ def test_first_frame_of_a_drive_shows_night_without_fading(clock):
   assert len(_lines(clock.calls)) > 120
 
 
-@pytest.mark.parametrize('hour,minute,hh,ampm', [
-  (8, 8, '08', 'AM'),
-  (20, 8, '08', 'PM'),
-  (0, 58, '12', 'AM'),
-  (12, 58, '12', 'PM'),
+@pytest.mark.parametrize('hour,minute,hh,mm,ampm', [
+  (8, 8, '08', '08', 'AM'),
+  (20, 8, '08', '08', 'PM'),
+  (17, 36, '05', '36', 'PM'),
+  (0, 58, '12', '58', 'AM'),
+  (1, 11, '01', '11', 'AM'),
 ])
-def test_ampm_does_not_overlap_widest_time(clock, hour, minute, hh, ampm):
+def test_ampm_does_not_overlap_widest_time(clock, hour, minute, hh, mm, ampm):
   face = clock.m.ClockFace()
   ts = _kst_ts(2026, 12, 26, hour, minute, 30)
   face.render(NS(x=0, y=0, width=536, height=240), timestamp=ts, night=False)
-  spans = _grouped_text_spans(clock.calls, clock.m.rl)
-  ampm_x0, ampm_x1, _ = spans[ampm]
-  hh_x0, _hh_x1, _ = spans[hh]
+  span_list = _grouped_text_span_list(clock.calls, clock.m.rl)
+  hero_digits = [g for g in span_list if g[3] == pytest.approx(130.0)]
+  assert len(hero_digits) == 2 and hero_digits[0][0] == hh and hero_digits[1][0] == mm
+  hh_x0 = hero_digits[0][1]
+  mm_x1 = hero_digits[1][2]
+  ampm_x0, ampm_x1, _ = next((g[1], g[2], g[4]) for g in span_list if g[0] == ampm)
+  assert (hh_x0 + mm_x1) * 0.5 == pytest.approx(268.0, abs=0.5)
   assert ampm_x0 >= 20.0
   assert ampm_x1 < hh_x0
 

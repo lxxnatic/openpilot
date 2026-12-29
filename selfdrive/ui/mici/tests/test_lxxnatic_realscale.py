@@ -358,15 +358,14 @@ def test_hold_badge_standstill_and_invalid_flag(lxxnatic_env):
 
 
 @pytest.mark.parametrize("layout_id", [1, 2])
-@pytest.mark.parametrize("lc_state,lc_dir,left_bl,right_bl,left_bsm,right_bsm,expected_label", [
-  ("laneChangeStarting", "left", True, False, False, False, "차선변경"),
-  ("laneChangeStarting", "right", False, True, False, False, "차선변경"),
-  ("preLaneChange", "left", True, False, False, False, "차선변경 대기"),
-  ("laneChangeStarting", "left", True, False, True, False, "사각지대 주의"),
-  ("off", "none", True, False, False, False, None),
+@pytest.mark.parametrize("lc_state,lc_dir,left_bl,right_bl,left_bsm,right_bsm", [
+  ("laneChangeStarting", "left", True, False, False, False),
+  ("laneChangeStarting", "right", False, True, False, False),
+  ("preLaneChange", "left", True, False, False, False),
+  ("laneChangeStarting", "left", True, False, True, False),
 ])
-def test_lane_change_notification_states_and_no_overlap(
-  lxxnatic_env, layout_id, lc_state, lc_dir, left_bl, right_bl, left_bsm, right_bsm, expected_label
+def test_hud_omits_custom_lane_change_pill_and_keeps_turn_signal_bar(
+  lxxnatic_env, layout_id, lc_state, lc_dir, left_bl, right_bl, left_bsm, right_bsm
 ):
   env = lxxnatic_env
   env.ui.lxxnatic_ui_layout = layout_id
@@ -379,35 +378,103 @@ def test_lane_change_notification_states_and_no_overlap(
   env.ui.sm["modelV2"].meta.laneChangeDirection = lc_dir
 
   env.hud_renderer.draw_main(env.rect, env.hud)
-  badge_rect = env.hud_renderer.draw_ext_badge(env.rect)
-  assert badge_rect is not None
-
   boxes = _main_text_boxes(env.calls)
-  lc_labels = {"차선변경", "차선변경 대기", "사각지대 주의"}
-  drawn_lc = lc_labels.intersection(boxes)
-  chevrons = [c for c in env.calls if c[0] == "draw_line_ex"]
+  assert not {"차선변경", "차선변경 대기", "사각지대 주의"}.intersection(boxes)
+  assert not [c for c in env.calls if c[0] == "draw_line_ex"]
+  assert any(c[0] == "draw_rectangle_gradient_h" for c in env.calls)
 
-  if expected_label is None:
-    assert not drawn_lc
-    assert not chevrons
-    return
 
-  assert drawn_lc == {expected_label}
-  assert len(chevrons) == 6  # 3 chevrons x 2 strokes
+def test_mici_events_enable_native_lane_change_toast():
+  import ast
+  events_path = Path(__file__).resolve().parents[3] / "selfdrived" / "events.py"
+  tree = ast.parse(events_path.read_text())
 
-  pill_rects = [c[1] for c in env.calls if c[0] == "draw_rectangle_rounded" and c[1].height == pytest.approx(36.0)]
-  assert len(pill_rects) == 1
-  p = pill_rects[0]
-  pill_box = (p.x, p.y, p.x + p.width, p.y + p.height)
-  badge_box = (badge_rect.x, badge_rect.y, badge_rect.x + badge_rect.width, badge_rect.y + badge_rect.height)
-  clock_box = next(v for k, v in boxes.items() if ":" in k)
+  mici_dict = None
+  for node in tree.body:
+    if not isinstance(node, ast.If):
+      continue
+    test_src = ast.unparse(node.test)
+    if "HARDWARE.get_device_type() == 'mici'" not in test_src:
+      continue
+    for stmt in node.body:
+      if (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Attribute)
+        and stmt.value.func.attr == "update"
+        and stmt.value.args
+        and isinstance(stmt.value.args[0], ast.Dict)
+      ):
+        mici_dict = stmt.value.args[0]
+        break
 
-  for name, other in (
-    ("eGPU", badge_box),
-    ("Gear", boxes["D"][:4]),
-    ("Clock", clock_box[:4]),
-    ("Debug", boxes["CPU 54°C"][:4]),
-    ("Mode", boxes["NORM"][:4]),
-  ):
-    assert not _rects_overlap(pill_box, other), f"layout={layout_id} {expected_label} overlaps {name}: {pill_box} vs {other}"
+  assert mici_dict is not None
+  entries = {ast.unparse(k): v for k, v in zip(mici_dict.keys, mici_dict.values, strict=True)}
+  assert "EventName.laneChange" in entries
+  lc_src = ast.unparse(entries["EventName.laneChange"])
+  assert "AlertSize.small" in lc_src
+  assert "Changing Lanes" in lc_src
+
+
+def test_alert_renderer_lane_change_icon_side(monkeypatch):
+  rl = _make_rl_stub([])
+  ui = NS(
+    started_frame=100,
+    started_time=0.0,
+    sm={
+      "carState": NS(leftBlinker=True, rightBlinker=False),
+      "modelV2": NS(meta=NS(laneChangeDirection="none")),
+    },
+  )
+  class DummyWidget:
+    pass
+  for name, mod in {
+    "pyray": rl,
+    "cereal": NS(
+      messaging=NS(SubMaster=object),
+      log=NS(SelfdriveState=NS(AlertSize=NS(none=0, small=1, mid=2, full=3), AlertStatus=NS(normal=0, userPrompt=1, critical=2))),
+      car=NS(CarControl=NS(HUDControl=NS(VisualAlert=NS(none=0)))),
+    ),
+    "openpilot.selfdrive.ui.ui_state": NS(ui_state=ui),
+    "openpilot.common.filter_simple": NS(BounceFilter=object, FirstOrderFilter=object),
+    "openpilot.system.hardware": NS(TICI=False),
+    "openpilot.system.ui.lib.application": NS(gui_app=NS(target_fps=20), FontWeight=NS(DISPLAY="d", ROMAN="r"), TextAlignment=NS(LEFT="l", RIGHT="r")),
+    "openpilot.system.ui.widgets": NS(Widget=DummyWidget),
+    "openpilot.system.ui.widgets.label": NS(UnifiedLabel=object),
+  }.items():
+    monkeypatch.setitem(sys.modules, name, mod)
+
+  spec = importlib.util.spec_from_file_location("_alert_renderer_test", ONROAD / "alert_renderer.py")
+  module = importlib.util.module_from_spec(spec)
+  monkeypatch.setitem(sys.modules, spec.name, module)
+  spec.loader.exec_module(module)
+
+  renderer = object.__new__(module.AlertRenderer)
+  renderer._rect = Rect(0, 0, 536, 240)
+  renderer._alert_y_filter = NS(x=0.0)
+  renderer._turn_signal_timer = 0.0
+  renderer._last_icon_side = None
+  renderer._txt_turn_signal_left = NS(name="left", width=104, height=96)
+  renderer._txt_turn_signal_right = NS(name="right", width=104, height=96)
+  renderer._txt_blind_spot_left = NS(name="bsm_left", width=134, height=150)
+  renderer._txt_blind_spot_right = NS(name="bsm_right", width=134, height=150)
+
+  alert = module.Alert(text1="Changing Lanes", alert_type="laneChange/warning")
+
+  # First frame of left lane change picks left arrow even when _last_icon_side is None
+  layout = renderer._icon_helper(alert)
+  assert layout.icon is not None
+  assert layout.icon.side == "left"
+  assert layout.icon.texture is renderer._txt_turn_signal_left
+
+  # Falls back to modelV2.meta.laneChangeDirection when blinkers are off
+  ui.sm["carState"].leftBlinker = False
+  ui.sm["carState"].rightBlinker = False
+  ui.sm["modelV2"].meta.laneChangeDirection = "right"
+  renderer._last_icon_side = None
+  layout = renderer._icon_helper(alert)
+  assert layout.icon is not None
+  assert layout.icon.side == "right"
+  assert layout.icon.texture is renderer._txt_turn_signal_right
+
 

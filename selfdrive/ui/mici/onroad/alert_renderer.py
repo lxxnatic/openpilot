@@ -161,6 +161,23 @@ class AlertRenderer(Widget):
     alert = self._shown_alert()
     return alert or self._prev_alert, alert is None
 
+  def _lane_change_side(self) -> IconSide | None:
+    sm = ui_state.sm
+    cs = sm['carState']
+    if cs.leftBlinker:
+      return IconSide.left
+    if cs.rightBlinker:
+      return IconSide.right
+    try:
+      direction = str(sm['modelV2'].meta.laneChangeDirection).lower()
+      if 'left' in direction:
+        return IconSide.left
+      if 'right' in direction:
+        return IconSide.right
+    except Exception:
+      pass
+    return self._last_icon_side
+
   def _icon_helper(self, alert: Alert) -> AlertLayout:
     icon_side = None
     txt_icon = None
@@ -183,26 +200,14 @@ class AlertRenderer(Widget):
       icon_margin_y = 5
 
     elif event_name == 'laneChange':
-      CS = ui_state.sm['carState']
-      if CS.leftBlinker:
-        icon_side = IconSide.left
-      elif CS.rightBlinker:
-        icon_side = IconSide.right
-      else:
-        icon_side = self._last_icon_side
-      txt_icon = self._txt_turn_signal_left if self._last_icon_side == 'left' else self._txt_turn_signal_right
+      icon_side = self._lane_change_side()
+      txt_icon = self._txt_turn_signal_left if icon_side == IconSide.left else self._txt_turn_signal_right
       icon_margin_x = 2
       icon_margin_y = 5
 
     elif event_name == 'laneChangeBlocked':
-      CS = ui_state.sm['carState']
-      if CS.leftBlinker:
-        icon_side = IconSide.left
-      elif CS.rightBlinker:
-        icon_side = IconSide.right
-      else:
-        icon_side = self._last_icon_side
-      txt_icon = self._txt_blind_spot_left if icon_side == 'left' else self._txt_blind_spot_right
+      icon_side = self._lane_change_side()
+      txt_icon = self._txt_blind_spot_left if icon_side == IconSide.left else self._txt_blind_spot_right
       icon_margin_x = 8
       icon_margin_y = 0
 

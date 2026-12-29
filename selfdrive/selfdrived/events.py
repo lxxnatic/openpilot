@@ -1217,6 +1217,13 @@ if HARDWARE.get_device_type() == 'mici':
         AlertStatus.userPrompt, AlertSize.small,
         Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
     },
+    EventName.laneChange: {
+      ET.WARNING: Alert(
+        "Changing Lanes",
+        "",
+        AlertStatus.normal, AlertSize.small,
+        Priority.LOW, VisualAlert.none, AudibleAlert.none, .1),
+    },
     EventName.steerSaturated: {
       ET.WARNING: Alert(
         "take control",

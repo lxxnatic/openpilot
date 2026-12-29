@@ -449,9 +449,9 @@ class ClockFace:
 
     hh, mm, _ss, ampm = format_12h_time(local)
 
-    # timeMain: 12h HH:MM with solid colon (shifted slightly right now that numeric seconds are gone)
+    # timeMain: 12h HH:MM dead-centered on screen; AM/PM attaches to the left without shifting it
     tm_size = 130.0 * s
-    tm_x = ox + 286.0 * sx
+    tm_x = ox + 268.0 * sx
     tm_y = oy + 112.0 * sy
     gap = tm_size * 0.05
     w_h = self._fonts.measure(hh, tm_size, weight="medium", tracking_em=-0.06)
