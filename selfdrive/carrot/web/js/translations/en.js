@@ -979,6 +979,7 @@ window.CarrotTranslations.register("en", {
     tools_update_notes_title: "What's in this update",
     tools_update_notes_more: "and {count} more",
     tools_update_notes_undescribed: "{count} changes without a description",
+    tools_update_notes_category: "{label} ({count})",
     tools_new_commits: "New commits",
     tools_nav_map: "Map search",
     tools_record_screen: "Screen recording",

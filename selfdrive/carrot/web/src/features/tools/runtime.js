@@ -345,19 +345,28 @@ function renderGitPullNotes(notes) {
   const box = document.getElementById("gitPullNotes");
   if (!box) return;
   const items = Array.isArray(notes?.items) ? notes.items : [];
+  const categories = Array.isArray(notes?.categories) ? notes.categories : [];
   const undescribed = Array.isArray(notes?.undescribed) ? notes.undescribed : [];
   const undescribedCount = Math.max(undescribed.length, Number(notes?.undescribed_count) || 0);
   const lang = (typeof LANG !== "undefined" && LANG) ? String(LANG) : "ko";
   const texts = items
     .map((item) => String((lang === "ko" ? item?.ko : item?.en) || item?.ko || item?.en || "").trim())
     .filter(Boolean);
-  if (!texts.length && !undescribedCount) {
+  const categoryGroups = categories
+    .map((cat) => {
+      const commits = Array.isArray(cat?.commits) ? cat.commits : [];
+      const count = Math.max(commits.length, Number(cat?.count) || 0);
+      const label = String((lang === "ko" ? cat?.ko : cat?.en) || cat?.ko || cat?.en || "").trim();
+      return { label, count, commits };
+    })
+    .filter((cat) => cat.label && cat.count > 0);
+  if (!texts.length && !categoryGroups.length && !undescribedCount) {
     box.hidden = true;
     box.textContent = "";
     box.dataset.key = "";
     return;
   }
-  const key = JSON.stringify([lang, texts, notes?.more_items || 0, undescribedCount, undescribed]);
+  const key = JSON.stringify([lang, texts, notes?.more_items || 0, categoryGroups, undescribedCount, undescribed]);
   if (box.dataset.key === key && !box.hidden) return;  // polling must not fold an opened list again
   box.dataset.key = key;
   box.textContent = "";
@@ -385,7 +394,27 @@ function renderGitPullNotes(notes) {
     box.appendChild(list);
   }
 
-  if (undescribedCount) {
+  if (categoryGroups.length) {
+    for (const group of categoryGroups) {
+      const fold = document.createElement("details");
+      fold.className = "git-pull-notes__fold";
+      const summary = document.createElement("summary");
+      summary.textContent = getUIText("tools_update_notes_category", "{label} ({count})", {
+        label: group.label,
+        count: group.count,
+      });
+      fold.appendChild(summary);
+      const list = document.createElement("ul");
+      list.className = "git-pull-notes__commits";
+      for (const commit of group.commits) {
+        const row = document.createElement("li");
+        row.textContent = String(commit?.subject || commit?.hash || "").trim();
+        list.appendChild(row);
+      }
+      fold.appendChild(list);
+      box.appendChild(fold);
+    }
+  } else if (undescribedCount) {
     const fold = document.createElement("details");
     fold.className = "git-pull-notes__fold";
     const summary = document.createElement("summary");

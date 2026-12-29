@@ -937,6 +937,7 @@ window.CarrotTranslations.register("zh", {
     tools_update_notes_title: "本次更新内容",
     tools_update_notes_more: "另外 {count} 项",
     tools_update_notes_undescribed: "{count} 项无说明的更改",
+    tools_update_notes_category: "{label} {count} 项",
     tools_new_commits: "新提交",
     tools_nav_map: "地图搜索",
     tools_record_screen: "屏幕录制",

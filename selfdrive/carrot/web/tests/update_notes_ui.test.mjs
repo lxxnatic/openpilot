@@ -36,6 +36,7 @@ function loadRender(lang) {
     tools_update_notes_title: "이번 업데이트 내용",
     tools_update_notes_more: "외 {count}개",
     tools_update_notes_undescribed: "설명 없는 변경 {count}개",
+    tools_update_notes_category: "{label} {count}개",
   };
   const getUIText = (key, fallback, vars) => {
     let text = lang === "ko" ? (strings[key] ?? fallback) : fallback;
@@ -56,6 +57,29 @@ const notes = {
   undescribed_count: 3,
 };
 
+const categoryNotes = {
+  items: [],
+  more_items: 0,
+  categories: [
+    {
+      key: "cluster",
+      ko: "외부 HUD 관련",
+      en: "External HUD",
+      commits: [{ hash: "336e3f77", subject: "외부 HUD 테마 3번(조도센서) 추가" }],
+      count: 2,
+    },
+    {
+      key: "mici_ui",
+      ko: "콤마 화면 UI",
+      en: "Device UI",
+      commits: [{ hash: "dda35c88", subject: "ui(mici): dead-center clock time" }],
+      count: 1,
+    },
+  ],
+  undescribed: [],
+  undescribed_count: 3,
+};
+
 test("the update row lists the Korean notes, the rest under a fold with their subjects", () => {
   const { render, notesBox } = loadRender("ko");
   render({ state: "ok", behind: 8, notes });
@@ -67,6 +91,30 @@ test("the update row lists the Korean notes, the rest under a fold with their su
   const fold = box.find("details");
   assert.equal(fold.find("summary").textContent, "설명 없는 변경 3개");
   assert.deepEqual(fold.find("ul").children.map((li) => li.textContent), ["Fix a typo"]);
+});
+
+test("category groups render one fold per area with localized labels and keep open state", () => {
+  const { render, notesBox } = loadRender("ko");
+  render({ state: "ok", behind: 3, notes: categoryNotes });
+  const box = notesBox();
+  assert.equal(box.hidden, false);
+  const folds = box.all("details");
+  assert.equal(folds.length, 2);
+  assert.equal(folds[0].find("summary").textContent, "외부 HUD 관련 2개");
+  assert.deepEqual(folds[0].find("ul").children.map((li) => li.textContent), ["외부 HUD 테마 3번(조도센서) 추가"]);
+  assert.equal(folds[1].find("summary").textContent, "콤마 화면 UI 1개");
+  assert.deepEqual(folds[1].find("ul").children.map((li) => li.textContent), ["ui(mici): dead-center clock time"]);
+
+  folds[0].open = true;
+  render({ state: "ok", behind: 3, notes: categoryNotes });
+  assert.equal(box.all("details")[0], folds[0], "polling keeps an opened category fold");
+
+  const en = loadRender("en");
+  en.render({ state: "ok", behind: 3, notes: categoryNotes });
+  assert.deepEqual(en.notesBox().all("details").map((f) => f.find("summary").textContent), [
+    "External HUD (2)",
+    "Device UI (1)",
+  ]);
 });
 
 test("English shows the English note and falls back to Korean", () => {

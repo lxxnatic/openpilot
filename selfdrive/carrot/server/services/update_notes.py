@@ -81,11 +81,55 @@ def parse_log(text: str) -> list[dict[str, Any]]:
   return commits
 
 
+# Ordered fallback rules: first match breaks ties among equally represented categories.
+CATEGORY_RULES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+  ("cluster", "외부 HUD 관련", "External HUD", ("selfdrive/carrot/cluster/", "tools/jetson_cluster/")),
+  ("mici_ui", "콤마 화면 UI", "Device UI", ("selfdrive/ui/mici/",)),
+  ("ui", "화면 UI 관련", "UI", ("selfdrive/ui/",)),
+  ("web", "웹 설정/서버 관련", "Web & Server", ("selfdrive/carrot/web/", "selfdrive/carrot/server/")),
+  (
+    "model_jetlink",
+    "모델 / JetLink 관련",
+    "Model & JetLink",
+    ("selfdrive/modeld/", "tools/jetlink/", "jetlink_repo/", "third_party/jetlink/", "openpilot/jetlink_adapter.py", "jetlink_adapter.py"),
+  ),
+  ("driving", "주행 제어/차량 관련", "Driving & Vehicle", ("selfdrive/controls/", "selfdrive/selfdrived/", "opendbc/")),
+  ("settings", "설정 항목 관련", "Settings", ("selfdrive/carrot_settings.json",)),
+)
+OTHER_CATEGORY = ("other", "기타 변경", "Other Changes")
+_CATEGORY_META = {key: (ko, en) for key, ko, en, _prefixes in CATEGORY_RULES}
+_CATEGORY_META[OTHER_CATEGORY[0]] = (OTHER_CATEGORY[1], OTHER_CATEGORY[2])
+_CATEGORY_ORDER = {key: idx for idx, (key, _ko, _en, _prefixes) in enumerate(CATEGORY_RULES)}
+
+
+def classify_commit(files: list[str]) -> tuple[str, str, str]:
+  """Pick the dominant user-facing area for a commit from its changed file paths."""
+  counts: dict[str, int] = {}
+  for raw_path in files:
+    path = raw_path.strip().lstrip("./")
+    if not path or path == NOTES_PATH:
+      continue
+    for key, _ko, _en, prefixes in CATEGORY_RULES:
+      if any(path == p or path.startswith(p) for p in prefixes):
+        counts[key] = counts.get(key, 0) + 1
+        break
+  if not counts:
+    return OTHER_CATEGORY
+  # Prefer feature categories over standalone settings definitions when both change together.
+  candidates = {k: v for k, v in counts.items() if k != "settings"} or counts
+  best_key = min(candidates, key=lambda k: (-candidates[k], _CATEGORY_ORDER[k]))
+  ko, en = _CATEGORY_META[best_key]
+  return best_key, ko, en
+
+
 def build_notes(commits: list[dict[str, Any]], notes: list[dict[str, Any]], behind: int) -> dict[str, Any]:
-  """What the update row lists: described changes (one per note entry), then the commits nobody described yet."""
+  """What the update row lists: described changes (one per note entry), then the rest grouped by category."""
   items: list[dict[str, Any]] = []
   by_entry: dict[int, dict[str, Any]] = {}
   undescribed = []
+  categories: list[dict[str, Any]] = []
+  by_category: dict[str, dict[str, Any]] = {}
+  shown_in_categories = 0
   for commit in commits:
     if commit["files"] and all(name == NOTES_PATH for name in commit["files"]):
       continue
@@ -101,10 +145,22 @@ def build_notes(commits: list[dict[str, Any]], notes: list[dict[str, Any]], behi
     elif commit["ko"]:
       items.append({"ko": commit["ko"], "en": "", "commits": 1})
     else:
-      undescribed.append({"hash": commit["hash"][:8], "subject": commit["subject"]})
+      summary = {"hash": commit["hash"][:8], "subject": commit["subject"]}
+      undescribed.append(summary)
+      cat_key, cat_ko, cat_en = classify_commit(commit["files"])
+      cat_entry = by_category.get(cat_key)
+      if cat_entry is None:
+        cat_entry = {"key": cat_key, "ko": cat_ko, "en": cat_en, "commits": [], "count": 0}
+        by_category[cat_key] = cat_entry
+        categories.append(cat_entry)
+      cat_entry["count"] += 1
+      if shown_in_categories < MAX_UNDESCRIBED:
+        cat_entry["commits"].append(summary)
+        shown_in_categories += 1
   return {
     "items": items[:MAX_ITEMS],
     "more_items": max(0, len(items) - MAX_ITEMS),
+    "categories": categories,
     "undescribed": undescribed[:MAX_UNDESCRIBED],
     "undescribed_count": len(undescribed),
     "truncated": behind > len(commits),

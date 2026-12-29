@@ -10,6 +10,7 @@ from openpilot.selfdrive.carrot.server.services.update_notes import (
   MAX_ITEMS,
   NOTES_PATH,
   build_notes,
+  classify_commit,
   parse_log,
   parse_notes,
 )
@@ -67,8 +68,47 @@ def test_one_note_per_change_trailer_next_and_the_rest_undescribed():
   assert result["undescribed"] == [{"hash": "eeeeeeee", "subject": "Fix typo"},
                                    {"hash": "ffffffff", "subject": "Merge-ish"}]
   assert result["undescribed_count"] == 2
+  assert result["categories"] == [{
+    "key": "other",
+    "ko": "기타 변경",
+    "en": "Other Changes",
+    "commits": [{"hash": "eeeeeeee", "subject": "Fix typo"}, {"hash": "ffffffff", "subject": "Merge-ish"}],
+    "count": 2,
+  }]
   assert result["more_items"] == 0 and result["truncated"] is False
   assert build_notes(commits[:2], notes, behind=300)["truncated"] is True
+
+
+def test_classify_commit_categories_and_priority():
+  assert classify_commit([
+    "selfdrive/carrot/cluster/cluster_config.py",
+    "selfdrive/carrot/cluster/main.py",
+    "selfdrive/carrot/web/js/pages/jetson.js",
+    "selfdrive/carrot_settings.json",
+  ])[0] == "cluster"
+  assert classify_commit(["selfdrive/ui/mici/onroad/clock_face.py"])[1] == "콤마 화면 UI"
+  assert classify_commit(["selfdrive/ui/ui_state.py"])[1] == "화면 UI 관련"
+  assert classify_commit(["selfdrive/carrot/web/index.html", "selfdrive/carrot/server/app.py"])[1] == "웹 설정/서버 관련"
+  assert classify_commit(["selfdrive/modeld/modeld.py", "tools/jetlink/hud.py"])[1] == "모델 / JetLink 관련"
+  assert classify_commit(["selfdrive/controls/controlsd.py", "opendbc/car/hyundai/carstate.py"])[1] == "주행 제어/차량 관련"
+  assert classify_commit(["selfdrive/carrot_settings.json"])[1] == "설정 항목 관련"
+  assert classify_commit(["selfdrive/carrot_settings.json", "selfdrive/ui/mici/onroad/lxxnatic_hud.py"])[0] == "mici_ui"
+  assert classify_commit(["selfdrive/carrot/update_notes.json", "tools/jetson_cluster/README.md"])[0] == "cluster"
+  assert classify_commit(["README.md"])[1] == "기타 변경"
+  assert classify_commit([])[1] == "기타 변경"
+
+
+def test_build_notes_groups_multiple_categories_newest_first():
+  commits = [
+    _commit("1" * 40, "외부 HUD 테마 3번 추가", ["selfdrive/carrot/cluster/main.py"]),
+    _commit("2" * 40, "시계 정중앙 정렬", ["selfdrive/ui/mici/onroad/clock_face.py"]),
+    _commit("3" * 40, "외부 HUD 조도센서 추가", ["selfdrive/carrot/cluster/cluster_config.py"]),
+  ]
+  result = build_notes(commits, [], behind=3)
+  assert [(c["key"], c["ko"], c["count"], len(c["commits"])) for c in result["categories"]] == [
+    ("cluster", "외부 HUD 관련", 2, 2),
+    ("mici_ui", "콤마 화면 UI", 1, 1),
+  ]
 
 
 def test_items_are_capped_with_a_count_of_the_rest():
