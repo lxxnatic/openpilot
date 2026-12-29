@@ -62,6 +62,23 @@ def _grouped_texts(calls):
   return [(g['text'], g['color']) for g in groups]
 
 
+def _grouped_text_spans(calls, rl):
+  """Group consecutive draw_text_ex calls sharing (y, size, color) and return dict[text -> (x0, x1, color)]."""
+  groups = []
+  for c in calls:
+    if c[0] != 'draw_text_ex':
+      continue
+    _, font, text, pos, size, spacing, color = c
+    adv = rl.measure_text_ex(font, text, size, spacing).x
+    if groups and groups[-1]['y'] == pytest.approx(pos[1]) and groups[-1]['size'] == pytest.approx(size) and groups[-1]['color'] == color:
+      groups[-1]['text'] += text
+      groups[-1]['x0'] = min(groups[-1]['x0'], pos[0])
+      groups[-1]['x1'] = max(groups[-1]['x1'], pos[0] + adv)
+    else:
+      groups.append({'text': text, 'y': pos[1], 'size': size, 'color': color, 'x0': pos[0], 'x1': pos[0] + adv})
+  return {g['text']: (g['x0'], g['x1'], g['color']) for g in groups}
+
+
 def _kst_ts(year, month, day, hour, minute, second=0):
   return datetime(year, month, day, hour, minute, second, tzinfo=UTC).timestamp() - 9 * 3600
 
@@ -152,15 +169,18 @@ def test_day_face_draws_lunar_clock_and_bezel(clock):
 
   texts = _grouped_texts(clock.calls)
   text_map = {txt: col[:3] for txt, col in texts}
+  assert '36' not in text_map
   assert text_map['09'] == (255, 255, 255)
   assert text_map[':'] == (255, 255, 255)
   assert text_map['42'] == (255, 255, 255)
   assert text_map['AM'] == (184, 232, 255)
-  assert text_map['36'] == (255, 255, 255)
   assert text_map['2026.12.26 SAT'] == (241, 245, 249)
 
+  spans = _grouped_text_spans(clock.calls, clock.m.rl)
+  assert spans['AM'][1] < spans['09'][0]
 
-def test_night_face_uses_deep_space_palette_keeps_glow_and_hides_seconds(clock):
+
+def test_night_face_uses_deep_space_palette_keeps_glow_bezel_and_hides_numeric_seconds(clock):
   face = clock.m.ClockFace()
   ts = _kst_ts(2026, 12, 26, 9, 42, 36)
   face.render(NS(x=0, y=0, width=536, height=240), timestamp=ts, night=True)
@@ -169,9 +189,17 @@ def test_night_face_uses_deep_space_palette_keeps_glow_and_hides_seconds(clock):
   assert len(grads) == 2
   assert all(g[-2][:3] == (11, 29, 44) for g in grads)
 
-  stars = [c for c in _circles(clock.calls) if c[-1][:3] == (135, 165, 186)]
+  circles = _circles(clock.calls)
+  stars = [c for c in circles if c[-1][:3] == (135, 165, 186)]
+  caps = [c for c in circles if c[-1][:3] == (215, 240, 254)]
   assert len(stars) == 28
-  assert _lines(clock.calls) == []
+  assert len(caps) == 2
+
+  drawn_lines = _lines(clock.calls)
+  track_lines = [l for l in drawn_lines if l[-1][:3] == (73, 91, 107)]
+  active_lines = [l for l in drawn_lines if l[-1][:3] == (215, 240, 254)]
+  assert len(track_lines) == 120
+  assert len(active_lines) > 0
 
   texts = _grouped_texts(clock.calls)
   text_map = {txt: col[:3] for txt, col in texts}
@@ -187,7 +215,27 @@ def test_first_frame_of_a_drive_shows_night_without_fading(clock):
   face = clock.m.ClockFace()
   face._night = clock.m.NightMode(sun=lambda wall: -20.0)
   face.render(NS(x=0, y=0, width=536, height=240), timestamp=WALL)
-  assert _lines(clock.calls) == []
+  assert face._blend.x == 1.0
+  text_map = {txt: col[:3] for txt, col in _grouped_texts(clock.calls)}
+  assert any(col == (155, 199, 223) for col in text_map.values())
+  assert len(_lines(clock.calls)) > 120
+
+
+@pytest.mark.parametrize('hour,minute,hh,ampm', [
+  (8, 8, '08', 'AM'),
+  (20, 8, '08', 'PM'),
+  (0, 58, '12', 'AM'),
+  (12, 58, '12', 'PM'),
+])
+def test_ampm_does_not_overlap_widest_time(clock, hour, minute, hh, ampm):
+  face = clock.m.ClockFace()
+  ts = _kst_ts(2026, 12, 26, hour, minute, 30)
+  face.render(NS(x=0, y=0, width=536, height=240), timestamp=ts, night=False)
+  spans = _grouped_text_spans(clock.calls, clock.m.rl)
+  ampm_x0, ampm_x1, _ = spans[ampm]
+  hh_x0, _hh_x1, _ = spans[hh]
+  assert ampm_x0 >= 20.0
+  assert ampm_x1 < hh_x0
 
 
 def test_sunset_fades_instead_of_snapping(clock):

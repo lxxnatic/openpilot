@@ -33,7 +33,7 @@ ASTA_FONT_DIR = Path(__file__).resolve().parents[3] / "assets" / "fonts" / "asta
 # raylib sizes fonts by ascent+descent; CSS sizes the em square. Asta Sans: (952 + 241) / 1000.
 ASTA_EM_TO_RAYLIB = (952 + 241) / 1000.0
 ASCII_CODEPOINTS = tuple(range(0x20, 0x7F)) + (0x00B7,)
-EXT_CODEPOINTS = tuple(range(0x20, 0x7F)) + (0x00B0, 0x00B7)
+EXT_CODEPOINTS = tuple(range(0x20, 0x7F)) + (0x00B0, 0x00B7) + tuple(ord(c) for c in "좌우차선변경대기사각지대주의")
 
 # (weight, charset) -> (filename, base_px, codepoints)
 ASTA_FONT_SPECS = {
@@ -188,7 +188,7 @@ def _kst_datetime() -> datetime:
 
 def _is_fresh(sm, service: str) -> bool:
   try:
-    return bool(sm.valid[service] and sm.alive[service] and
+    return bool(sm.alive[service] and
                 sm.recv_frame[service] > 0 and sm.recv_frame[service] >= ui_state.started_frame)
   except Exception:
     return False
@@ -346,6 +346,8 @@ class LxxnaticHud:
     self._fonts = get_asta_fonts()
     self._scrim_tex: rl.Texture | None = None
     self._scrim_init_done = False
+    self._lc_dir: str | None = None
+    self._lc_dir_at: float = -1e9
 
   @staticmethod
   def _layout() -> LxxnaticLayoutSpec:
@@ -414,41 +416,231 @@ class LxxnaticHud:
   def draw_main(self, rect: rl.Rectangle, hud) -> None:
     lay = self._layout()
     self._draw_scrims(rect, lay)
-    self._draw_turn_signal(rect)
+    self._draw_lane_change(rect, hud, lay)
     self._draw_speed_and_gear(rect, hud, lay)
     set_cx, set_w = self._draw_set_speed(rect, hud, lay)
     self._draw_gap_bars(rect, hud, lay, set_cx)
     self._draw_mode_and_nav(rect, lay, set_cx + set_w * 0.5)
-    self._draw_hold_badge(rect, lay)
+    self._draw_hold_badge(rect, hud, lay)
     self._draw_clock(rect, lay)
     self._draw_debug_info(rect, lay)
     self._draw_confidence_vbar(rect, lay)
     self._draw_vturn_pill(rect, hud, lay)
     self._draw_torque_bar(rect, hud, lay)
 
-  def _draw_turn_signal(self, rect: rl.Rectangle) -> None:
+  @staticmethod
+  def _enum_name_and_int(value) -> tuple[str, int | None]:
+    if value is None:
+      return "", None
+    raw = None
+    if isinstance(value, bool):
+      raw = int(value)
+    elif isinstance(value, int):
+      raw = value
+    elif hasattr(value, "raw"):
+      try:
+        raw = int(value.raw)
+      except Exception:
+        raw = None
+    try:
+      name = str(value).split(".")[-1].strip().lower()
+    except Exception:
+      name = ""
+    return name, raw
+
+  def _resolve_lane_change(self, now: float) -> tuple[str, str | None, bool, bool]:
     sm = ui_state.sm
-    if not _is_fresh(sm, "carState"):
+    left_blinker = False
+    right_blinker = False
+    left_bsm = False
+    right_bsm = False
+    if _is_fresh(sm, "carState"):
+      cs = sm["carState"]
+      left_blinker = bool(getattr(cs, "leftBlinker", False))
+      right_blinker = bool(getattr(cs, "rightBlinker", False))
+      left_bsm = bool(getattr(cs, "leftBlindspot", False))
+      right_bsm = bool(getattr(cs, "rightBlindspot", False))
+
+    lc_state = ""
+    lc_dir: str | None = None
+    if _is_fresh(sm, "modelV2"):
+      try:
+        meta = getattr(sm["modelV2"], "meta", None)
+        s_name, s_raw = self._enum_name_and_int(getattr(meta, "laneChangeState", None))
+        d_name, d_raw = self._enum_name_and_int(getattr(meta, "laneChangeDirection", None))
+        if s_name == "prelanechange" or s_raw == 1:
+          lc_state = "pre"
+        elif s_name in ("lanechangestarting", "lanechangefinishing") or s_raw in (2, 3):
+          lc_state = "changing"
+        if "left" in d_name or d_raw == 1:
+          lc_dir = "left"
+        elif "right" in d_name or d_raw == 2:
+          lc_dir = "right"
+      except Exception:
+        pass
+
+    ev_names: set[str] = set()
+    try:
+      if _is_fresh(sm, "onroadEvents"):
+        for ev in sm["onroadEvents"]:
+          ev_names.add(self._enum_name_and_int(getattr(ev, "name", None))[0])
+    except Exception:
+      pass
+
+    blocked_ev = "lanechangeblocked" in ev_names
+    pre_left_ev = "prelanechangeleft" in ev_names
+    pre_right_ev = "prelanechangeright" in ev_names
+    changing_ev = "lanechange" in ev_names
+
+    blinker_dir: str | None = None
+    if left_blinker and not right_blinker:
+      blinker_dir = "left"
+    elif right_blinker and not left_blinker:
+      blinker_dir = "right"
+
+    active_dir = lc_dir
+    if active_dir is None:
+      if pre_left_ev and not pre_right_ev:
+        active_dir = "left"
+      elif pre_right_ev and not pre_left_ev:
+        active_dir = "right"
+      elif (changing_ev or blocked_ev or lc_state in ("pre", "changing")) and blinker_dir is not None:
+        active_dir = blinker_dir
+
+    if active_dir is not None:
+      self._lc_dir = active_dir
+      self._lc_dir_at = now
+    elif (changing_ev or blocked_ev or lc_state in ("pre", "changing")) and self._lc_dir is not None and now - self._lc_dir_at <= 0.35:
+      active_dir = self._lc_dir
+    elif now - self._lc_dir_at > 0.35:
+      self._lc_dir = None
+
+    target_dir = active_dir or blinker_dir
+    is_changing = lc_state == "changing" or changing_ev
+    is_waiting = lc_state == "pre" or pre_left_ev or pre_right_ev
+    bsm_conflict = (target_dir == "left" and left_bsm) or (target_dir == "right" and right_bsm)
+
+    if blocked_ev or (bsm_conflict and (is_changing or is_waiting or blinker_dir is not None)):
+      return "blocked", target_dir, left_bsm, right_bsm
+    if is_changing and target_dir is not None:
+      return "changing", target_dir, left_bsm, right_bsm
+    if is_waiting and target_dir is not None:
+      return "waiting", target_dir, left_bsm, right_bsm
+    if blinker_dir is not None:
+      return "blinker", blinker_dir, left_bsm, right_bsm
+    return "none", None, left_bsm, right_bsm
+
+  def _draw_lc_chevrons(self, cx: float, cy: float, direction: str, color: rl.Color, now: float) -> None:
+    sign = -1.0 if direction == "left" else 1.0
+    phase = (now * 2.2) % 1.0
+    half_h = 6.2
+    tip_dx = 4.6
+    spacing = 7.2
+    for i in range(3):
+      dist = abs(((phase - i * 0.24) % 1.0) - 0.38)
+      wave = max(0.0, min(1.0, 1.0 - dist / 0.38))
+      alpha = _clamp_byte(color.a * (0.28 + 0.72 * wave))
+      col = rl.Color(color.r, color.g, color.b, alpha)
+      x_tip = cx + sign * ((i - 1) * spacing + tip_dx * 0.5)
+      x_tail = x_tip - sign * tip_dx
+      rl.draw_line_ex(rl.Vector2(x_tail, cy - half_h), rl.Vector2(x_tip, cy), 2.4, col)
+      rl.draw_line_ex(rl.Vector2(x_tip, cy), rl.Vector2(x_tail, cy + half_h), 2.4, col)
+
+  def _draw_lane_change(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
+    now = time.monotonic()
+    mode, direction, left_bsm, right_bsm = self._resolve_lane_change(now)
+    pulse = 0.5 + 0.5 * math.sin(now * 2.0 * math.pi * 1.6)
+
+    # Side-edge glow inside vertical borders (blindspot / active lane change)
+    gw = 18
+    gy = int(round(rect.y + 32))
+    gh = max(1, int(round(rect.height - 64)))
+    for side, bsm in (("left", left_bsm), ("right", right_bsm)):
+      if mode == "blocked" and direction == side:
+        edge_col = rl.Color(COLOR_ERROR.r, COLOR_ERROR.g, COLOR_ERROR.b, _clamp_byte(130 + 105 * pulse))
+      elif mode == "changing" and direction == side:
+        edge_col = rl.Color(COLOR_ACCENT.r, COLOR_ACCENT.g, COLOR_ACCENT.b, _clamp_byte(75 + 55 * pulse))
+      elif bsm:
+        edge_col = rl.Color(255, 152, 0, 120)
+      else:
+        continue
+      clear_col = rl.Color(edge_col.r, edge_col.g, edge_col.b, 0)
+      if side == "left":
+        rl.draw_rectangle_gradient_h(int(round(rect.x)), gy, gw, gh, edge_col, clear_col)
+      else:
+        rl.draw_rectangle_gradient_h(int(round(rect.x + rect.width - gw)), gy, gw, gh, clear_col, edge_col)
+
+    if mode == "none" or direction not in ("left", "right"):
       return
-    cs = sm["carState"]
-    left = bool(getattr(cs, "leftBlinker", False))
-    right = bool(getattr(cs, "rightBlinker", False))
-    if not (left or right):
-      return
-    bar_w = 148
-    bar_h = 4
-    y = int(round(rect.y + 2))
-    bright = rl.Color(255, 255, 255, 245)
-    glow = rl.Color(255, 255, 255, 65)
-    clear = rl.Color(255, 255, 255, 0)
-    if left:
-      x0 = int(round(rect.x + 10))
+
+    # Top-side directional bar clear of rounded bezel corners
+    bar_w = 152
+    bar_h = 5
+    y = int(round(rect.y + 6))
+    x0 = int(round(rect.x + 34)) if direction == "left" else int(round(rect.x + rect.width - 34 - bar_w))
+    if mode == "blocked":
+      base_col = COLOR_ERROR
+      bar_alpha = _clamp_byte(140 + 115 * pulse)
+    elif mode == "changing":
+      base_col = COLOR_ACCENT
+      bar_alpha = _clamp_byte(185 + 65 * pulse)
+    elif mode == "waiting":
+      base_col = COLOR_WARN
+      bar_alpha = _clamp_byte(135 + 110 * pulse)
+    else:
+      base_col = COLOR_TEXT
+      bar_alpha = 245
+
+    bright = rl.Color(base_col.r, base_col.g, base_col.b, bar_alpha)
+    glow = rl.Color(base_col.r, base_col.g, base_col.b, _clamp_byte(bar_alpha * 0.30))
+    clear = rl.Color(base_col.r, base_col.g, base_col.b, 0)
+    if direction == "left":
       rl.draw_rectangle_gradient_h(x0, y, bar_w, bar_h, bright, clear)
-      rl.draw_rectangle_gradient_h(x0, y + bar_h, bar_w, 2, glow, clear)
-    if right:
-      x0 = int(round(rect.x + rect.width - 10 - bar_w))
+      rl.draw_rectangle_gradient_h(x0, y + bar_h, bar_w, 3, glow, clear)
+      if mode == "changing":
+        sweep = int(round((1.0 - ((now * 1.4) % 1.0)) * (bar_w - 42)))
+        rl.draw_rectangle_gradient_h(x0 + sweep, y, 42, bar_h, rl.Color(255, 255, 255, 220), clear)
+    else:
       rl.draw_rectangle_gradient_h(x0, y, bar_w, bar_h, clear, bright)
-      rl.draw_rectangle_gradient_h(x0, y + bar_h, bar_w, 2, clear, glow)
+      rl.draw_rectangle_gradient_h(x0, y + bar_h, bar_w, 3, clear, glow)
+      if mode == "changing":
+        sweep = int(round(((now * 1.4) % 1.0) * (bar_w - 42)))
+        rl.draw_rectangle_gradient_h(x0 + sweep, y, 42, bar_h, clear, rl.Color(255, 255, 255, 220))
+
+    # Upper-center notification pill (clear of eGPU, Gear, Debug, and Mode)
+    if mode not in ("changing", "waiting", "blocked") or not getattr(hud, "_can_draw_top_icons", True):
+      return
+    if mode == "changing":
+      label, accent = "차선변경", COLOR_ACCENT
+    elif mode == "waiting":
+      label, accent = "차선변경 대기", COLOR_WARN
+    else:
+      label, accent = "사각지대 주의", COLOR_ERROR
+
+    font_sz = 20.0
+    tw, _ = self._fonts.measure(label, font_sz, "semibold", 0.02)
+    chev_w = 24.0
+    gap = 9.0
+    pad_x = 13.0
+    bw = pad_x * 2.0 + chev_w + gap + tw
+    bh = 36.0
+    cx = rect.x + rect.width * 0.5
+    cy = rect.y + 70.0
+    pill = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+    roundness = min(1.0, 16.0 / bh)
+    border_alpha = _clamp_byte((160 + 85 * pulse) if mode == "blocked" else 235)
+    rl.draw_rectangle_rounded(pill, roundness, 10, rl.Color(0, 0, 0, 214))
+    rl.draw_rectangle_rounded_lines_ex(pill, roundness, 10, 1.8, rl.Color(accent.r, accent.g, accent.b, border_alpha))
+
+    inner_x = pill.x + pad_x
+    if direction == "left":
+      chev_cx = inner_x + chev_w * 0.5
+      text_cx = inner_x + chev_w + gap + tw * 0.5
+    else:
+      text_cx = inner_x + tw * 0.5
+      chev_cx = inner_x + tw + gap + chev_w * 0.5
+    self._draw_lc_chevrons(chev_cx, cy, direction, accent, now)
+    self._fonts.draw_centered(label, text_cx, cy + 0.3, font_sz, COLOR_TEXT, "semibold", 0.02, shadow=False)
 
   def _draw_speed_and_gear(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
     speed_txt = str(int(round(hud.speed)))
@@ -540,17 +732,66 @@ class LxxnaticHud:
       if show_nav:
         self._fonts.draw_centered("NAV", col_cx, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04, stroke=sub_stroke)
 
-  def _draw_hold_badge(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec) -> None:
+  def _resolve_hold_badge(self, hud) -> tuple[str, rl.Color] | None:
     sm = ui_state.sm
     if not _is_fresh(sm, "carState"):
-      return
+      return None
     cs = sm["carState"]
-    if getattr(cs, "brakeHoldActive", False):
-      txt, color = "HOLD", COLOR_WARN
-    elif getattr(cs, "softHoldActive", False):
-      txt, color = "SOFT HOLD", COLOR_ACCENT
-    else:
+
+    ev_names: set[str] = set()
+    try:
+      if _is_fresh(sm, "onroadEvents"):
+        for ev in sm["onroadEvents"]:
+          ev_names.add(self._enum_name_and_int(getattr(ev, "name", None))[0])
+    except Exception:
+      pass
+
+    if bool(getattr(cs, "brakeHoldActive", False)) or "brakehold" in ev_names:
+      return "HOLD", COLOR_WARN
+    try:
+      soft_hold = int(getattr(cs, "softHoldActive", 0) or 0) > 0
+    except Exception:
+      soft_hold = bool(getattr(cs, "softHoldActive", False))
+    if soft_hold or "softhold" in ev_names:
+      return "SOFT HOLD", COLOR_ACCENT
+
+    try:
+      gear_txt = hud._get_gear_text()
+    except Exception:
+      gear_txt = ""
+    gear_ok = gear_txt not in ("P", "R", "N")
+    gas_pressed = bool(getattr(cs, "gasPressed", False))
+    cruise_state = getattr(cs, "cruiseState", None)
+    cruise_standstill = bool(getattr(cruise_state, "standstill", False))
+    at_standstill = bool(getattr(cs, "standstill", False)) or float(getattr(hud, "speed", 99.0)) < 0.4
+
+    lcs_val = None
+    try:
+      if _is_fresh(sm, "carControl"):
+        act = getattr(sm["carControl"], "actuators", None)
+        lcs_val = getattr(act, "longControlState", None)
+    except Exception:
+      lcs_val = None
+    if lcs_val is None:
+      try:
+        if _is_fresh(sm, "controlsState"):
+          lcs_val = getattr(sm["controlsState"], "longControlState", None)
+      except Exception:
+        lcs_val = None
+    lcs_name, lcs_raw = self._enum_name_and_int(lcs_val)
+    is_starting = (lcs_name == "starting" or lcs_raw == 3)
+
+    if gear_ok and not gas_pressed and (
+      cruise_standstill or (bool(getattr(hud, "_engaged", False)) and at_standstill and not is_starting)
+    ):
+      return "HOLD", COLOR_WARN
+    return None
+
+  def _draw_hold_badge(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
+    resolved = self._resolve_hold_badge(hud)
+    if resolved is None:
       return
+    txt, color = resolved
     hold_size = lay.hold_size
     hw, _ = self._fonts.measure(txt, hold_size, "bold", 0.04)
     if lay.hold_centered:

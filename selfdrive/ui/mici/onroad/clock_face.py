@@ -8,9 +8,9 @@ target rectangle:
 - Deep-space radial glow and 28-star field (glow remains active at night with
   the night palette).
 - 60-second rounded bezel progress ring starting at top-center clockwise
-  (fades out and hides at night).
-- 12-hour Inter Medium hero time (HH:MM) with solid colon, AM/PM badge,
-  seconds (hidden at night), and YYYY.MM.DD DAY date line.
+  (active day and night with dimmer night opacity).
+- 12-hour Inter Medium hero time (HH:MM) with solid colon, right-aligned AM/PM
+  badge clear of the digits, and YYYY.MM.DD DAY date line (numeric seconds removed).
 
 Darkness follows the sun, not the camera: on the Traverse the road camera's
 light estimate (100 - exposure %) reads 81-86 at night and also about 87 in
@@ -77,7 +77,7 @@ NIGHT = {
   "bg_glow": (11, 29, 44),
 }
 
-HIDE_SEC_NIGHT = True
+HIDE_SEC_NIGHT = False
 HIDE_GLOW_NIGHT = False
 
 
@@ -390,7 +390,7 @@ class ClockFace:
                           sx: float, sy: float, s: float, t: float, progress: float, sec_alpha: float) -> None:
     if sec_alpha <= 0.02:
       return
-    op = 0.9 * sec_alpha
+    op = 0.9 * (1.0 - 0.22 * t) * sec_alpha
     pad_x = 6.0 * sx
     pad_y = 6.0 * sy
     bx = ox + pad_x
@@ -442,17 +442,16 @@ class ClockFace:
     local = kst_now(ts)
     frac = ts - math.floor(ts)
     sec_progress = (local.second + frac) / 60.0
-    sec_alpha = max(0.0, 1.0 - max(0.0, (t - 0.5) * 2.5)) if HIDE_SEC_NIGHT else 1.0
-    hide_sec_now = HIDE_SEC_NIGHT and t > 0.72
+    sec_alpha = 1.0
 
     self._draw_background(rect, ox, oy, sx, sy, s, t)
     self._draw_bezel_sec_bar(ox, oy, w, h, sx, sy, s, t, sec_progress, sec_alpha)
 
-    hh, mm, ss, ampm = format_12h_time(local)
+    hh, mm, _ss, ampm = format_12h_time(local)
 
-    # timeMain: 12h HH:MM with solid colon
+    # timeMain: 12h HH:MM with solid colon (shifted slightly right now that numeric seconds are gone)
     tm_size = 130.0 * s
-    tm_x = ox + 268.0 * sx
+    tm_x = ox + 286.0 * sx
     tm_y = oy + 112.0 * sy
     gap = tm_size * 0.05
     w_h = self._fonts.measure(hh, tm_size, weight="medium", tracking_em=-0.06)
@@ -470,18 +469,15 @@ class ClockFace:
     self._fonts.draw(mm, start_x + w_h + gap + w_colon + gap + w_m * 0.5, tm_y, tm_size, time_color,
                      weight="medium", tracking_em=-0.06, align="center")
 
-    # ampm
-    self._fonts.draw(ampm, ox + 80.0 * sx, oy + 72.0 * sy, 30.0 * s,
+    # ampm: right-aligned left of HH with guaranteed gap and left bezel clearance
+    ampm_size = 26.0 * s
+    w_ampm = self._fonts.measure(ampm, ampm_size, weight="semibold", tracking_em=0.08)
+    ampm_right = max(ox + 20.0 * sx + w_ampm, start_x - 12.0 * sx)
+    self._fonts.draw(ampm, ampm_right, oy + 76.0 * sy, ampm_size,
                      mix(DAY["accent"], NIGHT["accent"], t, 0.88),
-                     weight="semibold", tracking_em=0.08, align="center")
-
-    # seconds (hidden at night)
-    if not hide_sec_now and sec_alpha > 0.02:
-      self._fonts.draw(ss, ox + 440.0 * sx, oy + 136.0 * sy, 40.0 * s,
-                       mix(DAY["colon"], NIGHT["colon"], t, 0.88 * sec_alpha),
-                       weight="medium", tracking_em=0.02, align="left")
+                     weight="semibold", tracking_em=0.08, align="right")
 
     # date: YYYY.MM.DD DAY
-    self._fonts.draw(format_date(local), ox + 270.0 * sx, oy + 196.0 * sy, 20.0 * s,
+    self._fonts.draw(format_date(local), ox + 268.0 * sx, oy + 196.0 * sy, 20.0 * s,
                      mix(DAY["text"], NIGHT["text"], t, 0.9),
                      weight="medium", tracking_em=0.05, align="center")

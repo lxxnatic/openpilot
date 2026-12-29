@@ -53,7 +53,9 @@ def _approx_measure(_font, text, font_size, spacing=0.0, **_kw):
   wide = set("MW@")
   total = 0.0
   for ch in text:
-    if ch in narrow:
+    if 0xAC00 <= ord(ch) <= 0xD7A3:
+      total += 0.90
+    elif ch in narrow:
       total += 0.32
     elif ch in wide:
       total += 0.78
@@ -83,8 +85,13 @@ def lxxnatic_env(monkeypatch):
   cs = NS(
     leftBlinker=False,
     rightBlinker=False,
+    leftBlindspot=False,
+    rightBlindspot=False,
     brakeHoldActive=False,
     softHoldActive=True,
+    gasPressed=False,
+    standstill=False,
+    cruiseState=NS(standstill=False),
     steeringAngleDeg=12.0,
   )
   sm = SM(
@@ -306,3 +313,101 @@ def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_ad
     hash_rect = next(r for t, _fs, r in labels if t == "878cb02")
     assert hash_rect.x > branch_rect.x + branch_rect.width
     assert hash_rect.x + hash_rect.width < ip_rect.x
+
+
+def _rects_overlap(a, b) -> bool:
+  return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def _render_hold_boxes(env, *, brake_hold=False, soft_hold=0, standstill=False, cruise_standstill=False,
+                       gas_pressed=False, speed=0.0, engaged=True, gear="D", cs_valid=True, lcs=None):
+  env.calls.clear()
+  cs = env.ui.sm["carState"]
+  cs.brakeHoldActive = brake_hold
+  cs.softHoldActive = soft_hold
+  cs.standstill = standstill
+  cs.gasPressed = gas_pressed
+  cs.cruiseState = NS(standstill=cruise_standstill)
+  env.ui.sm.valid["carState"] = cs_valid
+  env.hud.speed = speed
+  env.hud._engaged = engaged
+  env.hud._get_gear_text = lambda: gear
+  if lcs is not None:
+    env.ui.sm["controlsState"] = NS(longControlState=lcs)
+    env.ui.sm.valid["controlsState"] = True
+    env.ui.sm.alive["controlsState"] = True
+    env.ui.sm.recv_frame["controlsState"] = 101
+  env.hud_renderer.draw_main(env.rect, env.hud)
+  return _main_text_boxes(env.calls)
+
+
+def test_hold_badge_standstill_and_invalid_flag(lxxnatic_env):
+  env = lxxnatic_env
+  # Engaged standstill without brakeHoldActive/softHoldActive still displays HOLD
+  assert "HOLD" in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=True)
+  # Transient sm.valid['carState'] = False does not hide HOLD while alive & fresh
+  assert "HOLD" in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=True, cs_valid=False)
+  # cruiseState.standstill shows HOLD even if _engaged is False
+  assert "HOLD" in _render_hold_boxes(env, cruise_standstill=True, speed=0.0, engaged=False)
+  # Suppressed when disengaged (without cruise standstill), in P, moving, gas pressed, or starting
+  assert "HOLD" not in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=False)
+  assert "HOLD" not in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=True, gear="P")
+  assert "HOLD" not in _render_hold_boxes(env, standstill=False, speed=60.0, engaged=True)
+  assert "HOLD" not in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=True, gas_pressed=True)
+  assert "HOLD" not in _render_hold_boxes(env, standstill=True, speed=0.0, engaged=True, lcs="starting")
+
+
+@pytest.mark.parametrize("layout_id", [1, 2])
+@pytest.mark.parametrize("lc_state,lc_dir,left_bl,right_bl,left_bsm,right_bsm,expected_label", [
+  ("laneChangeStarting", "left", True, False, False, False, "차선변경"),
+  ("laneChangeStarting", "right", False, True, False, False, "차선변경"),
+  ("preLaneChange", "left", True, False, False, False, "차선변경 대기"),
+  ("laneChangeStarting", "left", True, False, True, False, "사각지대 주의"),
+  ("off", "none", True, False, False, False, None),
+])
+def test_lane_change_notification_states_and_no_overlap(
+  lxxnatic_env, layout_id, lc_state, lc_dir, left_bl, right_bl, left_bsm, right_bsm, expected_label
+):
+  env = lxxnatic_env
+  env.ui.lxxnatic_ui_layout = layout_id
+  cs = env.ui.sm["carState"]
+  cs.leftBlinker = left_bl
+  cs.rightBlinker = right_bl
+  cs.leftBlindspot = left_bsm
+  cs.rightBlindspot = right_bsm
+  env.ui.sm["modelV2"].meta.laneChangeState = lc_state
+  env.ui.sm["modelV2"].meta.laneChangeDirection = lc_dir
+
+  env.hud_renderer.draw_main(env.rect, env.hud)
+  badge_rect = env.hud_renderer.draw_ext_badge(env.rect)
+  assert badge_rect is not None
+
+  boxes = _main_text_boxes(env.calls)
+  lc_labels = {"차선변경", "차선변경 대기", "사각지대 주의"}
+  drawn_lc = lc_labels.intersection(boxes)
+  chevrons = [c for c in env.calls if c[0] == "draw_line_ex"]
+
+  if expected_label is None:
+    assert not drawn_lc
+    assert not chevrons
+    return
+
+  assert drawn_lc == {expected_label}
+  assert len(chevrons) == 6  # 3 chevrons x 2 strokes
+
+  pill_rects = [c[1] for c in env.calls if c[0] == "draw_rectangle_rounded" and c[1].height == pytest.approx(36.0)]
+  assert len(pill_rects) == 1
+  p = pill_rects[0]
+  pill_box = (p.x, p.y, p.x + p.width, p.y + p.height)
+  badge_box = (badge_rect.x, badge_rect.y, badge_rect.x + badge_rect.width, badge_rect.y + badge_rect.height)
+  clock_box = next(v for k, v in boxes.items() if ":" in k)
+
+  for name, other in (
+    ("eGPU", badge_box),
+    ("Gear", boxes["D"][:4]),
+    ("Clock", clock_box[:4]),
+    ("Debug", boxes["CPU 54°C"][:4]),
+    ("Mode", boxes["NORM"][:4]),
+  ):
+    assert not _rects_overlap(pill_box, other), f"layout={layout_id} {expected_label} overlaps {name}: {pill_box} vs {other}"
+
