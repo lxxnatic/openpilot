@@ -25,7 +25,7 @@ PROVIDERS = (
   ('wayon', Path('/data/wayon-tailscale/bin/tailscale'), '/run/wayon-tailscale/tailscaled.sock'),
   ('system', Path('/usr/bin/tailscale'), '/var/run/tailscale/tailscaled.sock'),
 )
-HUD_SETTINGS = {'ClusterHud': range(3), 'ClusterHudTheme': range(3)}
+HUD_SETTINGS = {'ClusterHud': range(3), 'ClusterHudTheme': range(4)}
 
 
 def supported():

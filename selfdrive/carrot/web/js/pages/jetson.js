@@ -28,7 +28,7 @@ function renderJetsonPanel() {
       <label for="jetsonDisplay">외장 계기판</label>
       <select id="jetsonDisplay" class="input-text device-select"><option value="0">끄기</option><option value="1">TURZX 9.2인치</option><option value="2">TURZX 12.3인치</option></select>
       <label for="jetsonTheme">계기판 테마</label>
-      <select id="jetsonTheme" class="input-text device-select"><option value="0">자동</option><option value="1">다크</option><option value="2">라이트</option></select>
+      <select id="jetsonTheme" class="input-text device-select"><option value="0">자동 (시간 06/18시)</option><option value="1">다크</option><option value="2">라이트</option><option value="3">자동 (조도센서)</option></select>
       <label class="remote-support__checkbox"><input type="checkbox" id="jetsonUsbEnabled">USB 관리 연결 · 다음 재부팅 적용</label>
       <div class="remote-support__actions"><button type="submit" class="smallBtn btn--filled" id="jetsonApply" disabled>설정 적용</button></div>
     </form>

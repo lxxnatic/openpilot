@@ -210,12 +210,13 @@ relaunch it with the new affinity/priority, without a whole system restart.
 Explicit `CLUSTER_REALTIME`, `CLUSTER_REALTIME_CORES`, or
 `CLUSTER_REALTIME_PRIORITY` environment values still win.
 When `--usb-brightness` is omitted, USB brightness follows the resolved
-`ClusterHudTheme`: dark uses `20%` and light uses `60%`. Theme mode `0`
-switches in real time using the comma 4 ambient light sensor
-(`wideRoadCameraState.exposureValPercent`, with hysteresis and hold timers),
-falling back to the KST 06:00/18:00 schedule only when camera exposure is unavailable,
-and changes brightness together with the theme. The manual web brightness setting is disabled; `--usb-brightness`
-remains available as a diagnostic override.
+`ClusterHudTheme`: `0` uses the KST 06:00/18:00 schedule, `1` is dark (`20%`),
+`2` is light (`60%`), and `3` switches in real time using the comma 4 ambient
+light sensor (`wideRoadCameraState.exposureValPercent`, with hysteresis and
+hold timers), falling back to the KST 06:00/18:00 schedule only when camera
+exposure is unavailable. Brightness changes together with the theme. The manual
+web brightness setting is disabled; `--usb-brightness` remains available as a
+diagnostic override.
 Brightness commands use no-ACK command `14` during USB initialization and when
 the resolved brightness changes.
 

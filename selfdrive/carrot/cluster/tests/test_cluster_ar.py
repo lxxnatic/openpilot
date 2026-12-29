@@ -336,10 +336,15 @@ def test_jetson_resolve_frame_theme_and_brightness(monkeypatch):
 
   noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
   night_kst = 1_767_351_600  # 2026-01-02 20:00 KST
-  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, True, now=noon_kst) == ("dark", 20)
-  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, False, now=night_kst) == ("light", 60)
-  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, None, now=noon_kst) == ("light", 60)
-  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, None, now=night_kst) == ("dark", 20)
+  # Mode 0 ("auto") follows KST 06:00/18:00 even when sensor differs
+  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, True, now=noon_kst) == ("light", 60)
+  assert mod._resolve_frame_theme_and_brightness({"theme": 0}, False, now=night_kst) == ("dark", 20)
+  # Mode 3 ("sensor") follows ambient_dark and falls back to KST when None
+  assert mod._resolve_frame_theme_and_brightness({"theme": "sensor"}, True, now=noon_kst) == ("dark", 20)
+  assert mod._resolve_frame_theme_and_brightness({"theme": 3}, False, now=night_kst) == ("light", 60)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "sensor"}, None, now=noon_kst) == ("light", 60)
+  assert mod._resolve_frame_theme_and_brightness({"theme": 3}, None, now=night_kst) == ("dark", 20)
+  # Manual dark/light lock
   assert mod._resolve_frame_theme_and_brightness({"theme": "dark"}, False, now=noon_kst) == ("dark", 20)
   assert mod._resolve_frame_theme_and_brightness({"theme": "light"}, True, now=night_kst) == ("light", 60)
 

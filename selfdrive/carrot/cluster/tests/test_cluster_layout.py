@@ -5,6 +5,7 @@ from selfdrive.carrot.cluster.cluster_config import (
   cluster_theme_brightness_percent,
   current_cluster_theme,
   kst_clock_text_12h,
+  normalize_cluster_theme_mode,
 )
 from selfdrive.carrot.cluster.cluster_layout import (
   ambient_bsm_edges,
@@ -29,21 +30,33 @@ def test_cluster_theme_brightness_auto_switches_on_kst_schedule():
   assert cluster_theme_brightness_percent("auto", 1_767_344_400) == 20  # 2026-01-02 18:00 KST
 
 
-def test_cluster_theme_ambient_sensor_overrides_kst_only_in_auto():
+def test_cluster_theme_sensor_mode_and_time_auto_separation():
+  assert normalize_cluster_theme_mode(0) == "auto"
+  assert normalize_cluster_theme_mode(1) == "dark"
+  assert normalize_cluster_theme_mode(2) == "light"
+  assert normalize_cluster_theme_mode(3) == "sensor"
+  assert normalize_cluster_theme_mode("sensor") == "sensor"
+  assert normalize_cluster_theme_mode("ambient") == "sensor"
+
   noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
   night_kst = 1_767_351_600  # 2026-01-02 20:00 KST
-  assert current_cluster_theme("auto", noon_kst, ambient_dark=True).is_dark is True
-  assert cluster_theme_brightness_percent("auto", noon_kst, ambient_dark=True) == 20
-  assert current_cluster_theme("auto", night_kst, ambient_dark=False).is_dark is False
-  assert cluster_theme_brightness_percent("auto", night_kst, ambient_dark=False) == 60
+  # Mode 0 ("auto") strictly follows KST 06:00/18:00 and ignores ambient_dark
+  assert current_cluster_theme(0, noon_kst, ambient_dark=True).is_dark is False
+  assert cluster_theme_brightness_percent("auto", noon_kst, ambient_dark=True) == 60
+  assert current_cluster_theme(0, night_kst, ambient_dark=False).is_dark is True
+  assert cluster_theme_brightness_percent("auto", night_kst, ambient_dark=False) == 20
+  # Mode 3 ("sensor") follows ambient_dark and falls back to KST when None
+  assert current_cluster_theme(3, noon_kst, ambient_dark=True).is_dark is True
+  assert cluster_theme_brightness_percent("sensor", noon_kst, ambient_dark=True) == 20
+  assert current_cluster_theme(3, night_kst, ambient_dark=False).is_dark is False
+  assert cluster_theme_brightness_percent("sensor", night_kst, ambient_dark=False) == 60
+  assert current_cluster_theme(3, noon_kst, ambient_dark=None).is_dark is False
+  assert current_cluster_theme(3, night_kst, ambient_dark=None).is_dark is True
   # Manual dark/light lock ignores sensor
-  assert current_cluster_theme("dark", noon_kst, ambient_dark=False).is_dark is True
+  assert current_cluster_theme(1, noon_kst, ambient_dark=False).is_dark is True
   assert cluster_theme_brightness_percent("dark", noon_kst, ambient_dark=False) == 20
-  assert current_cluster_theme("light", night_kst, ambient_dark=True).is_dark is False
+  assert current_cluster_theme(2, night_kst, ambient_dark=True).is_dark is False
   assert cluster_theme_brightness_percent("light", night_kst, ambient_dark=True) == 60
-  # None falls back to KST
-  assert current_cluster_theme("auto", noon_kst, ambient_dark=None).is_dark is False
-  assert current_cluster_theme("auto", night_kst, ambient_dark=None).is_dark is True
 
 
 def test_ambient_theme_detector_init_hysteresis_hold_and_stale():

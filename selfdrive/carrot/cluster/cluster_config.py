@@ -49,6 +49,7 @@ class ClusterTheme:
 CLUSTER_THEME_AUTO = 0
 CLUSTER_THEME_DARK = 1
 CLUSTER_THEME_LIGHT = 2
+CLUSTER_THEME_SENSOR = 3
 CLUSTER_DARK_BRIGHTNESS_PERCENT = 20
 CLUSTER_LIGHT_BRIGHTNESS_PERCENT = 60
 CLUSTER_ENCODER_AUTO = 0
@@ -217,8 +218,10 @@ DARK_CLUSTER_THEME = ClusterTheme(
 def normalize_cluster_theme_mode(value: object) -> str:
     if isinstance(value, str):
         normalized = value.strip().lower()
-        if normalized in ("auto", "dark", "light"):
+        if normalized in ("auto", "dark", "light", "sensor"):
             return normalized
+        if normalized in ("ambient", "light_sensor"):
+            return "sensor"
         try:
             value = int(normalized)
         except ValueError:
@@ -227,6 +230,8 @@ def normalize_cluster_theme_mode(value: object) -> str:
         return "dark"
     if value == CLUSTER_THEME_LIGHT:
         return "light"
+    if value == CLUSTER_THEME_SENSOR:
+        return "sensor"
     return "auto"
 
 
@@ -693,7 +698,7 @@ def current_cluster_theme(
         return DARK_CLUSTER_THEME
     if normalized == "light":
         return LIGHT_CLUSTER_THEME
-    if ambient_dark is not None:
+    if normalized == "sensor" and ambient_dark is not None:
         return DARK_CLUSTER_THEME if ambient_dark else LIGHT_CLUSTER_THEME
 
     local_hour = kst_time_tuple(now).tm_hour
