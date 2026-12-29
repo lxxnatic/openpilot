@@ -1,6 +1,11 @@
 import math
 
-from selfdrive.carrot.cluster.cluster_config import cluster_theme_brightness_percent, kst_clock_text_12h
+from selfdrive.carrot.cluster.cluster_config import (
+  AmbientThemeDetector,
+  cluster_theme_brightness_percent,
+  current_cluster_theme,
+  kst_clock_text_12h,
+)
 from selfdrive.carrot.cluster.cluster_layout import (
   ambient_bsm_edges,
   ambient_power_gauge,
@@ -22,6 +27,84 @@ def test_cluster_theme_brightness_auto_switches_on_kst_schedule():
   assert cluster_theme_brightness_percent("auto", 1_767_301_200) == 60  # 2026-01-02 06:00 KST
   assert cluster_theme_brightness_percent("auto", 1_767_344_340) == 60  # 2026-01-02 17:59 KST
   assert cluster_theme_brightness_percent("auto", 1_767_344_400) == 20  # 2026-01-02 18:00 KST
+
+
+def test_cluster_theme_ambient_sensor_overrides_kst_only_in_auto():
+  noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
+  night_kst = 1_767_351_600  # 2026-01-02 20:00 KST
+  assert current_cluster_theme("auto", noon_kst, ambient_dark=True).is_dark is True
+  assert cluster_theme_brightness_percent("auto", noon_kst, ambient_dark=True) == 20
+  assert current_cluster_theme("auto", night_kst, ambient_dark=False).is_dark is False
+  assert cluster_theme_brightness_percent("auto", night_kst, ambient_dark=False) == 60
+  # Manual dark/light lock ignores sensor
+  assert current_cluster_theme("dark", noon_kst, ambient_dark=False).is_dark is True
+  assert cluster_theme_brightness_percent("dark", noon_kst, ambient_dark=False) == 20
+  assert current_cluster_theme("light", night_kst, ambient_dark=True).is_dark is False
+  assert cluster_theme_brightness_percent("light", night_kst, ambient_dark=True) == 60
+  # None falls back to KST
+  assert current_cluster_theme("auto", noon_kst, ambient_dark=None).is_dark is False
+  assert current_cluster_theme("auto", night_kst, ambient_dark=None).is_dark is True
+
+
+def test_ambient_theme_detector_init_hysteresis_hold_and_stale():
+  det = AmbientThemeDetector()
+  # Missing or NaN returns None (KST fallback)
+  assert det.update(None, now=0.0) is None
+  assert det.update(float("nan"), now=1.0) is None
+
+  # Initial reading decides immediately around init_percent (11%)
+  assert det.update(5.0, now=10.0) is False
+  det.reset()
+  assert det.update(11.0, now=10.0) is True
+  det.reset()
+  assert det.update(5.0, now=10.0) is False
+
+  # Brief dark blip (< 1.5s hold after crossing 14%) must stay light
+  det_short = AmbientThemeDetector()
+  assert det_short.update(5.0, now=0.0) is False
+  t = 0.0
+  for _ in range(6):  # 1.2s at 40%
+    t += 0.2
+    assert det_short.update(40.0, now=t) is False
+  # Now sustain dark until it switches
+  states = []
+  for _ in range(15):
+    t += 0.2
+    states.append(det_short.update(40.0, now=t))
+  assert states[-1] is True
+
+  # Deadband (8% < exp < 14%) never flips in either direction
+  for _ in range(25):
+    t += 0.2
+    assert det_short.update(11.0, now=t) is True
+  det_light = AmbientThemeDetector()
+  assert det_light.update(5.0, now=0.0) is False
+  t = 0.0
+  for _ in range(25):
+    t += 0.2
+    assert det_light.update(12.0, now=t) is False
+
+  # Sustained bright switches dark -> light only after hold
+  t = 100.0
+  det_b = AmbientThemeDetector()
+  assert det_b.update(30.0, now=t) is True
+  # Short bright flash (1.0s at 0%) stays dark
+  for _ in range(5):
+    t += 0.2
+    assert det_b.update(0.0, now=t) is True
+  # Keep dark briefly to clear pending timer, then sustain bright long enough
+  for _ in range(5):
+    t += 0.2
+    assert det_b.update(30.0, now=t) is True
+  for _ in range(30):
+    t += 0.2
+    last = det_b.update(0.0, now=t)
+  assert last is False
+
+  # Short sensor dropout (<= 10s) holds last decision; prolonged dropout (> 10s) resets to None
+  assert det_b.update(None, now=t + 5.0) is False
+  assert det_b.update(float("nan"), now=t + 9.0) is False
+  assert det_b.update(None, now=t + 10.5) is None
 
 
 def test_kst_clock_text_12h_omits_period_and_leading_hour_zero():

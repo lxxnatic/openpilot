@@ -212,13 +212,13 @@ class ClusterThemeBrightnessReader:
         )
         self._theme_reader = ClusterThemeParamReader() if self._theme_override is None else None
 
-    def read(self) -> int:
+    def read(self, *, ambient_dark: bool | None = None) -> int:
         theme_mode = (
             self._theme_override
             if self._theme_override is not None
             else (self._theme_reader.read() if self._theme_reader is not None else "auto")
         )
-        return cluster_theme_brightness_percent(theme_mode)
+        return cluster_theme_brightness_percent(theme_mode, ambient_dark=ambient_dark)
 
 
 class ClusterScreenModeParamReader:
@@ -724,6 +724,7 @@ def run_demo(
     next_hud_mode_param_read = start_time
     report_frames = 0
     display_actual_fps: float | None = None
+    last_ambient_dark: bool | None = None
     frame_interval = 1.0 / target_fps if target_fps > 0 else 0.0
     h264_test_pattern_rgba: bytearray | None = None
     h264_test_pattern_nv12: bytearray | None = None
@@ -1053,10 +1054,28 @@ def run_demo(
                 actual_fps=display_actual_fps,
                 cluster_core_usage_text=cluster_core_usage_text,
             )
+            ambient_dark = live_source.ambient_dark() if live_source is not None else None
+            renderer.set_ambient_dark(ambient_dark)
+            if ambient_dark != last_ambient_dark:
+                if renderer.theme_mode == "auto" and live_source is not None:
+                    exp = live_source.ambient_exposure_percent()
+                    if ambient_dark is not None and exp is not None:
+                        print(
+                            f"{CLUSTER_THEME_PARAM} auto light sensor -> "
+                            f"{'dark' if ambient_dark else 'light'} (exp={exp:.1f}%)",
+                            flush=True,
+                        )
+                    elif ambient_dark is None:
+                        print(
+                            f"{CLUSTER_THEME_PARAM} auto light sensor unavailable; using KST fallback",
+                            flush=True,
+                        )
+                last_ambient_dark = ambient_dark
+                next_brightness_param_read = 0.0
             brightness_now = time.perf_counter()
             if usb_display is not None and brightness_now >= next_brightness_param_read:
                 if usb_brightness_reader is not None:
-                    next_brightness_setting = usb_brightness_reader.read()
+                    next_brightness_setting = usb_brightness_reader.read(ambient_dark=ambient_dark)
                     if next_brightness_setting != active_brightness_setting:
                         active_brightness_setting = next_brightness_setting
                         print(
@@ -1221,7 +1240,7 @@ def run_demo(
                     f"output={output_mode}/{usb_codec if usb_display else 'screen'}"
                     f"{'-fast' if usb_display and usb_fast_write else ''} "
                     f"{'async ' if usb_pipeline is not None else ''}"
-                    f"theme={renderer.theme_mode} "
+                    f"theme={f'auto({renderer._current_theme().name})' if renderer.theme_mode == 'auto' else renderer.theme_mode} "
                     f"cam={state.camera_view_mode} "
                     f"view_yaw={state.surround_yaw_deg:+.0f} "
                     f"{source_status}"
@@ -1294,7 +1313,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=(
             "Diagnostic TURZX brightness override (0-100). When omitted, brightness follows "
-            f"{CLUSTER_THEME_PARAM}: dark 20%%, light 60%%, auto switches by KST."
+            f"{CLUSTER_THEME_PARAM}: dark 20%%, light 60%%, auto switches by ambient light sensor (KST fallback)."
         ),
     )
     parser.add_argument(

@@ -11,6 +11,7 @@ from typing import Any
 
 from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_PARAM,
                             CLUSTER_LANE_CHANGE_TRIGGER_PARAM, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM,
+                            AmbientThemeDetector,
                             normalize_cluster_lane_change_color, normalize_cluster_lane_change_effect,
                             normalize_cluster_lane_change_trigger)
 from cluster_models import (
@@ -152,6 +153,7 @@ class OpenpilotLiveSource:
         self._phone_media_last_read_t = 0.0
         self._phone_media_paths = self._resolve_phone_media_paths()
         self._standby_state = standby_state()
+        self._ambient_theme = AmbientThemeDetector()
         self.profile_enabled = False
         self._profile_samples: list[tuple[str, float]] = []
         try:
@@ -201,6 +203,7 @@ class OpenpilotLiveSource:
     def update(self) -> ClusterUiState:
         profile_stage = self._profile_start()
         self.sm.update(self.timeout_ms)
+        self._ambient_theme.update(self._camera_exposure_percent(), time.monotonic())
         self._profile_add("source.live.submaster_update", profile_stage)
 
         profile_stage = self._profile_start()
@@ -260,6 +263,23 @@ class OpenpilotLiveSource:
         self._profile_add("source.live.status_text", profile_stage)
         return text
 
+    def ambient_dark(self) -> bool | None:
+        return self._ambient_theme.is_dark
+
+    def ambient_exposure_percent(self) -> float | None:
+        return self._ambient_theme.filtered_exposure
+
+    def _camera_exposure_percent(self) -> float | None:
+        if not self._service_alive("wideRoadCameraState") or not self._service_valid("wideRoadCameraState"):
+            return None
+        try:
+            exposure = float(self.sm["wideRoadCameraState"].exposureValPercent)
+        except Exception:
+            return None
+        if not math.isfinite(exposure):
+            return None
+        return clamp(exposure, 0.0, 100.0)
+
     def screen_brightness_percent(self) -> int | None:
         camera_brightness = self._camera_brightness_percent()
         if camera_brightness is not None:
@@ -281,13 +301,8 @@ class OpenpilotLiveSource:
         return int(round(clamp(value, 0.0, 100.0)))
 
     def _camera_brightness_percent(self) -> int | None:
-        if not self._service_alive("wideRoadCameraState") or not self._service_valid("wideRoadCameraState"):
-            return None
-        try:
-            exposure = float(self.sm["wideRoadCameraState"].exposureValPercent)
-        except Exception:
-            return None
-        if not math.isfinite(exposure):
+        exposure = self._camera_exposure_percent()
+        if exposure is None:
             return None
 
         lightness = clamp(100.0 - exposure, 0.0, 100.0)

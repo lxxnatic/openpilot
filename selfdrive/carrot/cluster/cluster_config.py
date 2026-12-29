@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -128,6 +129,14 @@ CLUSTER_RADAR_SOURCE_COLOR_BY_SOURCE = 1
 SHOW_PLOT_MODE_PARAM = "ShowPlotMode"
 AUTO_DARK_START_HOUR = 18
 AUTO_LIGHT_START_HOUR = 6
+# wideRoadCameraState.exposureValPercent (0%=brightest daylight, 100%=darkest)
+AUTO_DARK_EXPOSURE_INIT_PERCENT = 11.0
+AUTO_DARK_EXPOSURE_ON_PERCENT = 14.0
+AUTO_DARK_EXPOSURE_OFF_PERCENT = 8.0
+AUTO_DARK_EMA_TAU_SECONDS = 0.8
+AUTO_DARK_HOLD_SECONDS = 1.5
+AUTO_LIGHT_HOLD_SECONDS = 2.5
+AUTO_DARK_STALE_SECONDS = 10.0
 CLUSTER_LIVE_FPS_BY_MODE = {
     0: 0.0,
     1: 10.0,
@@ -573,12 +582,119 @@ def kst_clock_text_12h(*, include_seconds: bool = False, now: float | None = Non
     return f"{hour}:{local_time.tm_min:02d}{seconds}"
 
 
-def current_cluster_theme(mode: object = "auto", now: float | None = None) -> ClusterTheme:
+class AmbientThemeDetector:
+    """Real-time day/night detector driven by camera exposureValPercent (0%=bright, 100%=dark)."""
+
+    def __init__(
+        self,
+        *,
+        init_percent: float = AUTO_DARK_EXPOSURE_INIT_PERCENT,
+        dark_on_percent: float = AUTO_DARK_EXPOSURE_ON_PERCENT,
+        light_off_percent: float = AUTO_DARK_EXPOSURE_OFF_PERCENT,
+        ema_tau_seconds: float = AUTO_DARK_EMA_TAU_SECONDS,
+        dark_hold_seconds: float = AUTO_DARK_HOLD_SECONDS,
+        light_hold_seconds: float = AUTO_LIGHT_HOLD_SECONDS,
+        stale_seconds: float = AUTO_DARK_STALE_SECONDS,
+    ) -> None:
+        self.init_percent = float(init_percent)
+        self.dark_on_percent = float(dark_on_percent)
+        self.light_off_percent = float(light_off_percent)
+        self.ema_tau_seconds = float(ema_tau_seconds)
+        self.dark_hold_seconds = float(dark_hold_seconds)
+        self.light_hold_seconds = float(light_hold_seconds)
+        self.stale_seconds = float(stale_seconds)
+        self._is_dark: bool | None = None
+        self._filtered_exposure: float | None = None
+        self._last_valid_t: float | None = None
+        self._pending_since: float | None = None
+
+    @property
+    def is_dark(self) -> bool | None:
+        return self._is_dark
+
+    @property
+    def filtered_exposure(self) -> float | None:
+        return self._filtered_exposure
+
+    def reset(self) -> None:
+        self._is_dark = None
+        self._filtered_exposure = None
+        self._last_valid_t = None
+        self._pending_since = None
+
+    def update(self, exposure_percent: float | None, now: float | None = None) -> bool | None:
+        t = time.monotonic() if now is None else float(now)
+        if exposure_percent is None:
+            valid_value = None
+        else:
+            try:
+                raw_value = float(exposure_percent)
+            except (TypeError, ValueError):
+                valid_value = None
+            else:
+                valid_value = raw_value if math.isfinite(raw_value) else None
+
+        if valid_value is None:
+            if (
+                self._is_dark is not None
+                and self._last_valid_t is not None
+                and (t - self._last_valid_t) <= self.stale_seconds
+            ):
+                self._pending_since = None
+                return self._is_dark
+            self.reset()
+            return None
+
+        value = max(0.0, min(100.0, valid_value))
+        if self._filtered_exposure is None:
+            self._filtered_exposure = value
+            self._is_dark = value >= self.init_percent
+            self._last_valid_t = t
+            self._pending_since = None
+            return self._is_dark
+
+        dt = max(0.0, t - (self._last_valid_t if self._last_valid_t is not None else t))
+        if self.ema_tau_seconds <= 0.0:
+            self._filtered_exposure = value
+        elif dt > 0.0:
+            alpha = 1.0 - math.exp(-dt / self.ema_tau_seconds)
+            self._filtered_exposure += alpha * (value - self._filtered_exposure)
+        self._last_valid_t = t
+
+        if not self._is_dark:
+            if self._filtered_exposure >= self.dark_on_percent:
+                if self._pending_since is None:
+                    self._pending_since = t
+                if (t - self._pending_since) >= self.dark_hold_seconds:
+                    self._is_dark = True
+                    self._pending_since = None
+            else:
+                self._pending_since = None
+        else:
+            if self._filtered_exposure <= self.light_off_percent:
+                if self._pending_since is None:
+                    self._pending_since = t
+                if (t - self._pending_since) >= self.light_hold_seconds:
+                    self._is_dark = False
+                    self._pending_since = None
+            else:
+                self._pending_since = None
+        return self._is_dark
+
+
+def current_cluster_theme(
+    mode: object = "auto",
+    now: float | None = None,
+    *,
+    ambient_dark: bool | None = None,
+) -> ClusterTheme:
     normalized = normalize_cluster_theme_mode(mode)
     if normalized == "dark":
         return DARK_CLUSTER_THEME
     if normalized == "light":
         return LIGHT_CLUSTER_THEME
+    if ambient_dark is not None:
+        return DARK_CLUSTER_THEME if ambient_dark else LIGHT_CLUSTER_THEME
 
     local_hour = kst_time_tuple(now).tm_hour
     if local_hour >= AUTO_DARK_START_HOUR or local_hour < AUTO_LIGHT_START_HOUR:
@@ -586,8 +702,13 @@ def current_cluster_theme(mode: object = "auto", now: float | None = None) -> Cl
     return LIGHT_CLUSTER_THEME
 
 
-def cluster_theme_brightness_percent(mode: object = "auto", now: float | None = None) -> int:
-    theme = current_cluster_theme(mode, now)
+def cluster_theme_brightness_percent(
+    mode: object = "auto",
+    now: float | None = None,
+    *,
+    ambient_dark: bool | None = None,
+) -> int:
+    theme = current_cluster_theme(mode, now, ambient_dark=ambient_dark)
     return CLUSTER_DARK_BRIGHTNESS_PERCENT if theme.is_dark else CLUSTER_LIGHT_BRIGHTNESS_PERCENT
 
 

@@ -707,7 +707,8 @@ class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
             navi=cluster_display_ar_navi_mode(self.display_mode),
         )
         self.is_metric = True
-        self._theme = current_cluster_theme(self.theme_mode)
+        self._ambient_dark: bool | None = None
+        self._theme = current_cluster_theme(self.theme_mode, ambient_dark=self._ambient_dark)
         self.hidden = False
         self._window_open = False
         self._font = None
@@ -791,7 +792,11 @@ class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
 
     def set_theme_mode(self, theme_mode: str) -> None:
         self.theme_mode = normalize_cluster_theme_mode(theme_mode)
-        self._theme = current_cluster_theme(self.theme_mode)
+        self._theme = current_cluster_theme(self.theme_mode, ambient_dark=self._ambient_dark)
+
+    def set_ambient_dark(self, ambient_dark: bool | None) -> None:
+        self._ambient_dark = ambient_dark
+        self._theme = current_cluster_theme(self.theme_mode, ambient_dark=self._ambient_dark)
 
     def set_display_mode(self, display_mode: int) -> None:
         """ClusterHudDisplayMode: 1 ambient, 2 & 6 ambient + events, 3 custom cluster, 4 AR camera + custom cluster,
@@ -813,7 +818,7 @@ class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
             self._profile_add("renderer.set_target_fps", profile_stage)
 
     def _current_theme(self) -> ClusterTheme:
-        self._theme = current_cluster_theme(self.theme_mode)
+        self._theme = current_cluster_theme(self.theme_mode, ambient_dark=self._ambient_dark)
         return self._theme
 
     def clear_profile_samples(self) -> None:

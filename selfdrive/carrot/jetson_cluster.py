@@ -42,6 +42,7 @@ from cluster_config import (
   CLUSTER_SCREEN_MODE_PARAM,
   CLUSTER_THEME_PARAM,
   cluster_theme_brightness_percent,
+  current_cluster_theme,
   normalize_cluster_display_mode,
   normalize_cluster_encoder_mode,
   normalize_cluster_live_fps,
@@ -136,6 +137,18 @@ def _read_hud_meta(params: Params) -> dict[str, object]:
     "is_onroad": is_onroad,
     "is_metric": is_metric,
   }
+
+
+def _resolve_frame_theme_and_brightness(
+  meta: dict[str, object],
+  ambient_dark: bool | None,
+  *,
+  now: float | None = None,
+) -> tuple[str, int]:
+  mode = normalize_cluster_theme_mode(meta.get("theme", "auto"))
+  resolved = current_cluster_theme(mode, now=now, ambient_dark=ambient_dark)
+  brightness = cluster_theme_brightness_percent(mode, now=now, ambient_dark=ambient_dark)
+  return resolved.name, brightness
 
 
 class _StatusReader:
@@ -277,10 +290,11 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
       snapshot_period = 0.05 if ar_active else 0.10
       if now - last_snapshot_t >= snapshot_period:
         state = source.update()
-        cam_bright = source.screen_brightness_percent()
+        ambient_dark = source.ambient_dark()
         frame_meta = dict(meta)
-        if cam_bright is not None and str(meta["theme"]) == "auto":
-          frame_meta["brightness"] = cam_bright
+        resolved_theme, resolved_brightness = _resolve_frame_theme_and_brightness(meta, ambient_dark)
+        frame_meta["theme"] = resolved_theme
+        frame_meta["brightness"] = resolved_brightness
         frame_meta["sent_mono"] = round(now, 6)
         frame_meta["sent_boot"] = round(_boot_time_s(), 6)
 

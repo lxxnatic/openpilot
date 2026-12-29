@@ -324,3 +324,76 @@ def test_lxxnatic_keys_usb_net():
   assert usb_net(StubParams({"ClusterHud": 1, "ClusterHudDisplayMode": None})) is True
   assert usb_net(StubParams({"ClusterHud": 1, "ClusterHudDisplayMode": 0})) is False
   assert usb_net(StubParams({"ClusterHud": 0, "ClusterHudDisplayMode": 4})) is False
+
+
+def test_jetson_resolve_frame_theme_and_brightness(monkeypatch):
+  import importlib.util
+
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", types.SimpleNamespace(Params=object))
+  spec = importlib.util.spec_from_file_location("_jetson_cluster_test", ROOT / "selfdrive" / "carrot" / "jetson_cluster.py")
+  mod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(mod)
+
+  noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
+  night_kst = 1_767_351_600  # 2026-01-02 20:00 KST
+  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, True, now=noon_kst) == ("dark", 20)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, False, now=night_kst) == ("light", 60)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, None, now=noon_kst) == ("light", 60)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "auto"}, None, now=night_kst) == ("dark", 20)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "dark"}, False, now=noon_kst) == ("dark", 20)
+  assert mod._resolve_frame_theme_and_brightness({"theme": "light"}, True, now=night_kst) == ("light", 60)
+
+
+def test_live_source_ambient_dark_from_camera_exposure(monkeypatch):
+  import cluster_config as CFG
+  import cluster_live as LIVE
+
+  class StubSM(dict):
+    def __init__(self, exposure: float, alive: bool = True, valid: bool = True):
+      super().__init__({"wideRoadCameraState": types.SimpleNamespace(exposureValPercent=exposure)})
+      self.alive = {"wideRoadCameraState": alive}
+      self.valid = {"wideRoadCameraState": valid}
+      self.updated = {}
+      self.logMonoTime = {}
+
+    def update(self, _timeout_ms: int = 0) -> None:
+      pass
+
+  clock = [10.0]
+  monkeypatch.setattr(LIVE.time, "monotonic", lambda: clock[0])
+
+  source = object.__new__(LIVE.OpenpilotLiveSource)
+  source.services = []
+  source.timeout_ms = 0
+  source.sm = StubSM(5.0)
+  source._ambient_theme = CFG.AmbientThemeDetector()
+  source._update_current_speed = lambda: None
+  source._with_phone_media = lambda state: state
+  source._with_route_guidance = lambda state: state
+  source._with_debug_state = lambda state: state
+  source._standby_state = LIVE.standby_state()
+  source.profile_enabled = False
+  source._profile_samples = []
+
+  source.update()
+  assert source.ambient_dark() is False
+  assert source.ambient_exposure_percent() == pytest.approx(5.0)
+  assert source._camera_brightness_percent() is not None
+
+  # Sustained high exposure switches live source to dark
+  source.sm["wideRoadCameraState"].exposureValPercent = 40.0
+  for _ in range(25):
+    clock[0] += 0.2
+    source.update()
+  assert source.ambient_dark() is True
+
+  # Invalid camera state immediately keeps last decision within stale_seconds, resets after
+  source.sm.valid["wideRoadCameraState"] = False
+  assert source._camera_exposure_percent() is None
+  clock[0] += 5.0
+  source.update()
+  assert source.ambient_dark() is True
+  clock[0] += 11.0
+  source.update()
+  assert source.ambient_dark() is None
+
