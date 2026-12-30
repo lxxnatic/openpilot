@@ -402,3 +402,116 @@ def test_live_source_ambient_dark_from_camera_exposure(monkeypatch):
   source.update()
   assert source.ambient_dark() is None
 
+
+def test_live_source_vehicle_light_priority_over_camera_exposure(monkeypatch, tmp_path):
+  import importlib.util
+  import cluster_config as CFG
+  import cluster_live as LIVE
+  from vehicle_light_sensor import VehicleCanLightDecoder, VehicleLightThemeDetector
+
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", types.SimpleNamespace(Params=object))
+  jc_spec = importlib.util.spec_from_file_location("_jetson_cluster_prio_test", ROOT / "selfdrive" / "carrot" / "jetson_cluster.py")
+  jc_mod = importlib.util.module_from_spec(jc_spec)
+  jc_spec.loader.exec_module(jc_mod)
+
+  class StubSM(dict):
+    def __init__(self, exposure: float):
+      super().__init__({"wideRoadCameraState": types.SimpleNamespace(exposureValPercent=exposure)})
+      self.alive = {"wideRoadCameraState": True}
+      self.valid = {"wideRoadCameraState": True}
+      self.updated = {}
+      self.logMonoTime = {}
+
+    def update(self, _timeout_ms: int = 0) -> None:
+      pass
+
+  clock = [100.0]
+  monkeypatch.setattr(LIVE.time, "monotonic", lambda: clock[0])
+
+  shm_path = tmp_path / "lxxnatic-vehicle-light.json"
+  decoder = VehicleCanLightDecoder(brand="hyundai", is_canfd=True, shm_path=shm_path)
+
+  source = object.__new__(LIVE.OpenpilotLiveSource)
+  source.services = []
+  source.timeout_ms = 0
+  source.sm = StubSM(2.0)  # Very bright camera exposure (would pick light)
+  source._ambient_theme = CFG.AmbientThemeDetector()
+  source._vehicle_light = VehicleLightThemeDetector(shm_path=shm_path, shm_poll_seconds=0.0)
+  source._direct_can_light_decoder = None
+  source._update_current_speed = lambda: None
+  source._with_phone_media = lambda state: state
+  source._with_route_guidance = lambda state: state
+  source._with_debug_state = lambda state: state
+  source._standby_state = LIVE.standby_state()
+  source.profile_enabled = False
+  source._profile_samples = []
+
+  noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
+
+  # Vehicle sensor says dark -> overrides bright camera (2.0%) -> ("dark", 20)
+  b_dark = bytearray(8)
+  b_dark[2] = 0x08  # BE bit 19 = 1 (IS_DARK=1)
+  b_dark[3] = 15    # LE 10-bit LIGHT_LEVEL=15
+  decoder.update_message(0x41C, bytes(b_dark), src=0, now=clock[0])
+  decoder.publish_shm_if_needed(now=clock[0])
+  source.update()
+  assert source.ambient_dark() is True
+  assert source.ambient_sensor_summary() == "vehicle hyundai_canfd:LIGHT_SENSOR(0x41c) level=15"
+  assert jc_mod._resolve_frame_theme_and_brightness({"theme": 3}, source.ambient_dark(), now=noon_kst) == ("dark", 20)
+
+  # Vehicle sensor says light -> overrides dark camera (40.0%) -> ("light", 60)
+  source.sm["wideRoadCameraState"].exposureValPercent = 40.0
+  b_light = bytearray(8)
+  b_light[3] = 200  # IS_DARK=0, LIGHT_LEVEL=200
+  decoder.update_message(0x41C, bytes(b_light), src=0, now=clock[0])
+  decoder.publish_shm_if_needed(now=clock[0])
+  for _ in range(15):
+    clock[0] += 0.2
+    source.update()
+  assert source.ambient_dark() is False
+  assert jc_mod._resolve_frame_theme_and_brightness({"theme": 3}, source.ambient_dark(), now=noon_kst) == ("light", 60)
+
+  # Vehicle sensor becomes stale (>10s) -> falls back to camera exposure (40.0% -> dark)
+  clock[0] += 11.0
+  source.update()
+  assert source._vehicle_light.is_dark is None
+  assert source.ambient_dark() is True
+  assert source.ambient_sensor_summary().startswith("camera exp=")
+
+  # Camera also becomes invalid & stale (>10s) -> None (KST fallback)
+  source.sm.valid["wideRoadCameraState"] = False
+  clock[0] += 11.0
+  source.update()
+  assert source.ambient_dark() is None
+  assert source.ambient_sensor_summary() is None
+  assert jc_mod._resolve_frame_theme_and_brightness({"theme": 3}, source.ambient_dark(), now=noon_kst) == ("light", 60)
+
+
+def test_hud_publisher_sensor_theme_snapshot_roundtrip():
+  import cluster_config as CFG
+  import cluster_live as LIVE
+  from tools.jetlink import hud_protocol
+
+  noon_kst = 1_767_322_800  # 2026-01-02 12:00 KST
+  night_kst = 1_767_351_600  # 2026-01-02 20:00 KST
+  state = LIVE.standby_state()
+
+  for ambient_dark, wall_now, expected in (
+    (True, noon_kst, 1),
+    (False, night_kst, 2),
+    (None, noon_kst, 2),
+    (None, night_kst, 1),
+  ):
+    settings = dict(hud_protocol.PARAM_DEFAULTS)
+    settings["ClusterHudTheme"] = 3
+    if CFG.normalize_cluster_theme_mode(settings.get("ClusterHudTheme", 0)) == "sensor":
+      resolved = CFG.current_cluster_theme("sensor", now=wall_now, ambient_dark=ambient_dark)
+      settings["ClusterHudTheme"] = 1 if resolved.is_dark else 2
+    payload, artwork = hud_protocol.encode_snapshot(state, settings, wall_now)
+    assert artwork == b""
+    _, decoded_params, decoded_wall, _, _ = hud_protocol.decode_snapshot(hud_protocol.HEADER.pack(0.01) + payload)
+    assert decoded_params["ClusterHudTheme"] == expected
+    assert decoded_wall == float(wall_now)
+
+
+

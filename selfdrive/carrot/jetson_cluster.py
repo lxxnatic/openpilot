@@ -212,6 +212,7 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
   last_art_hash = ""
   last_meta_t = 0.0
   meta = _read_hud_meta(params)
+  last_logged_sensor_theme: str | None = None
   last_snapshot_t = 0.0
   last_here: tuple[float, float, float, float, float] | None = None
   last_here_t = 0.0
@@ -293,6 +294,17 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
         ambient_dark = source.ambient_dark()
         frame_meta = dict(meta)
         resolved_theme, resolved_brightness = _resolve_frame_theme_and_brightness(meta, ambient_dark)
+        if normalize_cluster_theme_mode(meta.get("theme", "auto")) == "sensor":
+          if resolved_theme != last_logged_sensor_theme:
+            summary = source.ambient_sensor_summary() if hasattr(source, "ambient_sensor_summary") else None
+            print(
+              f"[jetson_cluster] ClusterHudTheme=3 -> {resolved_theme} "
+              f"({resolved_brightness}%) ({summary or 'KST fallback'})",
+              flush=True,
+            )
+            last_logged_sensor_theme = resolved_theme
+        else:
+          last_logged_sensor_theme = None
         frame_meta["theme"] = resolved_theme
         frame_meta["brightness"] = resolved_brightness
         frame_meta["sent_mono"] = round(now, 6)

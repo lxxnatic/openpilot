@@ -717,6 +717,22 @@ def cluster_theme_brightness_percent(
     return CLUSTER_DARK_BRIGHTNESS_PERCENT if theme.is_dark else CLUSTER_LIGHT_BRIGHTNESS_PERCENT
 
 
+try:
+    from vehicle_light_sensor import (
+        VEHICLE_LIGHT_SHM_PATH,
+        VehicleCanLightDecoder,
+        VehicleLightReading,
+        VehicleLightThemeDetector,
+    )
+except ModuleNotFoundError:
+    from openpilot.selfdrive.carrot.cluster.vehicle_light_sensor import (
+        VEHICLE_LIGHT_SHM_PATH,
+        VehicleCanLightDecoder,
+        VehicleLightReading,
+        VehicleLightThemeDetector,
+    )
+
+
 BG = LIGHT_CLUSTER_THEME.bg
 PANEL_BG = LIGHT_CLUSTER_THEME.panel_bg
 TEXT = LIGHT_CLUSTER_THEME.text

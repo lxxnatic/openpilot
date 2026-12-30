@@ -11,7 +11,7 @@ from typing import Any
 
 from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_PARAM,
                             CLUSTER_LANE_CHANGE_TRIGGER_PARAM, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM,
-                            AmbientThemeDetector,
+                            AmbientThemeDetector, VehicleCanLightDecoder, VehicleLightThemeDetector,
                             normalize_cluster_lane_change_color, normalize_cluster_lane_change_effect,
                             normalize_cluster_lane_change_trigger)
 from cluster_models import (
@@ -100,7 +100,7 @@ LIVE_SERVICES_BASE = (
     "carrotMan",
     "wideRoadCameraState",
 )
-LIVE_CAN_SERVICES = ("can", "sendcan")
+LIVE_CAN_SERVICES = ("can", "sendcan", "carParams")
 LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal")
 NAVI_TRAFFIC_LIGHT_HOLD_SECONDS = 10.0
 
@@ -154,6 +154,8 @@ class OpenpilotLiveSource:
         self._phone_media_paths = self._resolve_phone_media_paths()
         self._standby_state = standby_state()
         self._ambient_theme = AmbientThemeDetector()
+        self._vehicle_light = VehicleLightThemeDetector()
+        self._direct_can_light_decoder: VehicleCanLightDecoder | None = None
         self.profile_enabled = False
         self._profile_samples: list[tuple[str, float]] = []
         try:
@@ -203,7 +205,11 @@ class OpenpilotLiveSource:
     def update(self) -> ClusterUiState:
         profile_stage = self._profile_start()
         self.sm.update(self.timeout_ms)
-        self._ambient_theme.update(self._camera_exposure_percent(), time.monotonic())
+        now_mono = time.monotonic()
+        vehicle_light = getattr(self, "_vehicle_light", None)
+        if vehicle_light is not None:
+            vehicle_light.update_from_shm(now_mono)
+        self._ambient_theme.update(self._camera_exposure_percent(), now_mono)
         self._profile_add("source.live.submaster_update", profile_stage)
 
         profile_stage = self._profile_start()
@@ -264,7 +270,18 @@ class OpenpilotLiveSource:
         return text
 
     def ambient_dark(self) -> bool | None:
+        vehicle_light = getattr(self, "_vehicle_light", None)
+        if vehicle_light is not None and vehicle_light.is_dark is not None:
+            return vehicle_light.is_dark
         return self._ambient_theme.is_dark
+
+    def ambient_sensor_summary(self) -> str | None:
+        vehicle_light = getattr(self, "_vehicle_light", None)
+        if vehicle_light is not None and vehicle_light.is_dark is not None:
+            return vehicle_light.summary()
+        if self._ambient_theme.is_dark is not None and self._ambient_theme.filtered_exposure is not None:
+            return f"camera exp={self._ambient_theme.filtered_exposure:.1f}%"
+        return None
 
     def ambient_exposure_percent(self) -> float | None:
         return self._ambient_theme.filtered_exposure
@@ -443,8 +460,34 @@ class OpenpilotLiveSource:
             self.parser._update_radar_state(data, event_t)
         elif service == "liveTracks":
             self.parser._update_live_tracks(data, event_t)
+        elif service == "carParams":
+            try:
+                self._direct_can_light_decoder = VehicleCanLightDecoder.from_car_params(data)
+            except Exception:
+                pass
         elif service in ("can", "sendcan"):
             self.parser._update_can_detections(data, event_t, service)
+            if service == "can":
+                try:
+                    decoder = getattr(self, "_direct_can_light_decoder", None)
+                    if decoder is None and not getattr(self, "_direct_can_cp_checked", False):
+                        self._direct_can_cp_checked = True
+                        if self.params is not None:
+                            raw_cp = self.params.get("CarParams")
+                            if raw_cp:
+                                from cereal import car
+
+                                with car.CarParams.from_bytes(raw_cp) as cp:
+                                    decoder = VehicleCanLightDecoder.from_car_params(cp)
+                                    self._direct_can_light_decoder = decoder
+                    if decoder is not None:
+                        now_t = time.monotonic()
+                        reading = decoder.update_can_list([data], now=now_t)
+                        vehicle_light = getattr(self, "_vehicle_light", None)
+                        if reading is not None and vehicle_light is not None and not vehicle_light.shm_path.exists():
+                            vehicle_light.update_reading(reading, now=now_t)
+                except Exception:
+                    pass
 
     def _with_debug_state(self, state: ClusterUiState) -> ClusterUiState:
         force_debug_ui = self._hud_debug_mode in (2, 3)

@@ -20,6 +20,7 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
+from openpilot.selfdrive.carrot.cluster.vehicle_light_sensor import VehicleCanLightDecoder
 
 REPLAY = "REPLAY" in os.environ
 
@@ -156,6 +157,11 @@ class Car:
     self.is_metric = self.params.get_bool("IsMetric")
     self.experimental_mode = self.params.get_bool("ExperimentalMode")
 
+    try:
+      self.vehicle_light_decoder: VehicleCanLightDecoder | None = VehicleCanLightDecoder.from_car_params(self.CP)
+    except Exception:
+      self.vehicle_light_decoder = None
+
     #self.t1 = time.monotonic()
     #self.t2 = self.t1
     #self.t3 = self.t2
@@ -167,6 +173,12 @@ class Car:
 
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_list = can_capnp_to_list(can_strs)
+
+    try:
+      if self.vehicle_light_decoder is not None and can_list:
+        self.vehicle_light_decoder.update_can_list(can_list)
+    except Exception:
+      pass
 
     rcv_time = time.time()
 
@@ -285,6 +297,11 @@ class Car:
     while not evt.is_set():
       self.is_metric = self.params.get_bool("IsMetric")
       self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+      try:
+        if self.vehicle_light_decoder is not None:
+          self.vehicle_light_decoder.publish_shm_if_needed()
+      except Exception:
+        pass
       time.sleep(0.1)
 
   def card_thread(self):
@@ -301,6 +318,11 @@ class Car:
     finally:
       e.set()
       t.join()
+      try:
+        if self.vehicle_light_decoder is not None:
+          self.vehicle_light_decoder.clear_shm()
+      except Exception:
+        pass
     
 def main():
   #config_realtime_process(4, Priority.CTRL_HIGH)

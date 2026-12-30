@@ -1058,14 +1058,27 @@ def run_demo(
             renderer.set_ambient_dark(ambient_dark)
             if ambient_dark != last_ambient_dark:
                 if renderer.theme_mode == "sensor" and live_source is not None:
-                    exp = live_source.ambient_exposure_percent()
-                    if ambient_dark is not None and exp is not None:
-                        print(
-                            f"{CLUSTER_THEME_PARAM} sensor -> "
-                            f"{'dark' if ambient_dark else 'light'} (exp={exp:.1f}%)",
-                            flush=True,
-                        )
-                    elif ambient_dark is None:
+                    summary = (
+                        live_source.ambient_sensor_summary()
+                        if hasattr(live_source, "ambient_sensor_summary")
+                        else None
+                    )
+                    if ambient_dark is not None:
+                        if summary:
+                            print(
+                                f"{CLUSTER_THEME_PARAM} sensor -> "
+                                f"{'dark' if ambient_dark else 'light'} ({summary})",
+                                flush=True,
+                            )
+                        else:
+                            exp = live_source.ambient_exposure_percent()
+                            detail = f" (exp={exp:.1f}%)" if exp is not None else ""
+                            print(
+                                f"{CLUSTER_THEME_PARAM} sensor -> "
+                                f"{'dark' if ambient_dark else 'light'}{detail}",
+                                flush=True,
+                            )
+                    else:
                         print(
                             f"{CLUSTER_THEME_PARAM} sensor unavailable; using KST fallback",
                             flush=True,

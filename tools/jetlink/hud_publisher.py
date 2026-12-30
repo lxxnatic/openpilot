@@ -18,6 +18,7 @@ def main():
     raise RuntimeError('Cluster snapshot producer parent unavailable')
   from openpilot.common.params import Params
   from cluster_live import OpenpilotLiveSource
+  import cluster_config as config
   os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
   os.nice(10)
   path = Path(sys.argv[1])
@@ -31,7 +32,11 @@ def main():
       try:
         settings = {k: int(params.get_bool(k)) if k == 'IsOnroad' else params.get_int(k) for k in PARAM_DEFAULTS}
         state = source.update()
-        payload, art = encode_snapshot(state, settings, time.time())  # noqa: TID251 -- transport the comma calendar clock
+        wall_now = time.time()  # noqa: TID251 -- transport the comma calendar clock
+        if config.normalize_cluster_theme_mode(settings.get('ClusterHudTheme', 0)) == 'sensor':
+          resolved = config.current_cluster_theme('sensor', now=wall_now, ambient_dark=source.ambient_dark())
+          settings['ClusterHudTheme'] = 1 if resolved.is_dark else 2
+        payload, art = encode_snapshot(state, settings, wall_now)
         if art != last_art:
           atomic_write(path / 'art', art)
           last_art = art
