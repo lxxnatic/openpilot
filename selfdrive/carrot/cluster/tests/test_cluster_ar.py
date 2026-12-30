@@ -451,18 +451,21 @@ def test_live_source_vehicle_light_priority_over_camera_exposure(monkeypatch, tm
   # Vehicle sensor says dark -> overrides bright camera (2.0%) -> ("dark", 20)
   b_dark = bytearray(8)
   b_dark[2] = 0x08  # BE bit 19 = 1 (IS_DARK=1)
-  b_dark[3] = 15    # LE 10-bit LIGHT_LEVEL=15
+  b_dark[3] = 280 & 0xFF
+  b_dark[4] = (280 >> 8) & 0x03  # LE 10-bit LIGHT_LEVEL=280 (valid range 256..1022)
   decoder.update_message(0x41C, bytes(b_dark), src=0, now=clock[0])
   decoder.publish_shm_if_needed(now=clock[0])
   source.update()
   assert source.ambient_dark() is True
-  assert source.ambient_sensor_summary() == "vehicle hyundai_canfd:LIGHT_SENSOR(0x41c) level=15"
+  assert source.ambient_sensor_summary() == "vehicle hyundai_canfd:LIGHT_SENSOR(0x41c) level=280"
   assert jc_mod._resolve_frame_theme_and_brightness({"theme": 3}, source.ambient_dark(), now=noon_kst) == ("dark", 20)
 
   # Vehicle sensor says light -> overrides dark camera (40.0%) -> ("light", 60)
   source.sm["wideRoadCameraState"].exposureValPercent = 40.0
   b_light = bytearray(8)
-  b_light[3] = 200  # IS_DARK=0, LIGHT_LEVEL=200
+  b_light[2] = 0x00  # IS_DARK=0
+  b_light[3] = 520 & 0xFF
+  b_light[4] = (520 >> 8) & 0x03  # LE 10-bit LIGHT_LEVEL=520
   decoder.update_message(0x41C, bytes(b_light), src=0, now=clock[0])
   decoder.publish_shm_if_needed(now=clock[0])
   for _ in range(15):

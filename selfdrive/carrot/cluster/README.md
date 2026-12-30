@@ -211,11 +211,13 @@ Explicit `CLUSTER_REALTIME`, `CLUSTER_REALTIME_CORES`, or
 `CLUSTER_REALTIME_PRIORITY` environment values still win.
 When `--usb-brightness` is omitted, USB brightness follows the resolved
 `ClusterHudTheme`: `0` uses the KST 06:00/18:00 schedule, `1` is dark (`20%`),
-`2` is light (`60%`), and `3` switches in real time using the vehicle CAN light
-sensor (decoded in `card` and published via `/dev/shm/lxxnatic-vehicle-light.json`,
-with debounce/hold and stale timers), falling back to comma 4 camera exposure
-(`wideRoadCameraState.exposureValPercent`) and finally the KST 06:00/18:00
-schedule when vehicle CAN light data is unavailable. Brightness changes together
+`2` is light (`60%`), and `3` tracks the vehicle's CAN Auto-Light / low-beam
+headlamp ON/OFF state (ON: dark `20%`, OFF: light `60%`, decoded in `card` and
+published via `/dev/shm/lxxnatic-vehicle-light.json` with a short glitch filter
+and stale timer), falling back to ambient CAN sensor signals, comma 4 camera
+exposure (`wideRoadCameraState.exposureValPercent`), and finally the KST
+06:00/18:00 schedule when vehicle Auto-Light data is unavailable. Brightness
+changes together
 with the theme. The manual web brightness setting is disabled; `--usb-brightness`
 remains available as a diagnostic override.
 Brightness commands use no-ACK command `14` during USB initialization and when

@@ -15,6 +15,7 @@ import time
 from typing import Any, Iterable
 
 VEHICLE_LIGHT_SHM_PATH = Path("/dev/shm/lxxnatic-vehicle-light.json")
+VEHICLE_LIGHT_LAMP_HOLD_S = 0.2
 VEHICLE_LIGHT_DARK_HOLD_S = 1.0
 VEHICLE_LIGHT_LIGHT_HOLD_S = 2.0
 VEHICLE_LIGHT_STALE_S = 10.0
@@ -78,13 +79,14 @@ class VehicleLightReading:
     priority: int = 10
     raw_level: float | None = None
     mono_time: float = 0.0
+    is_lamp_state: bool = False
 
 
 def _target_addresses_for(brand: str, is_canfd: bool) -> frozenset[int]:
     if brand == "hyundai":
         if is_canfd:
-            return frozenset({0x41C, 0x11A, 0x2BA})
-        return frozenset({0x553, 0x541})
+            return frozenset({0x4F2, 0x41A, 0x41C, 0x11A, 0x2BA})
+        return frozenset({0x541, 0x553})
     if brand == "toyota":
         return frozenset({0x622})
     if brand == "volkswagen":
@@ -92,7 +94,7 @@ def _target_addresses_for(brand: str, is_canfd: bool) -> frozenset[int]:
     if brand == "honda":
         return frozenset({0x374, 0x37B})
     if brand == "ford":
-        return frozenset({0x083})
+        return frozenset({0x3C3, 0x083})
     if brand == "tesla":
         return frozenset({0x3DF})
     if brand == "subaru":
@@ -103,7 +105,7 @@ def _target_addresses_for(brand: str, is_canfd: bool) -> frozenset[int]:
 
 
 class VehicleCanLightDecoder:
-    """Extracts ambient day/night state directly from vehicle CAN frames."""
+    """Extracts auto-light / headlamp and ambient day/night state directly from vehicle CAN frames."""
 
     def __init__(
         self,
@@ -118,12 +120,13 @@ class VehicleCanLightDecoder:
 
         self._latest: VehicleLightReading | None = None
         self._seen_0x11a_dark = False
-        self._cgw2: tuple[int, int, int] | None = None  # (auto_val, av_tail, auto_opt)
-        self._cgw1: tuple[int, int] | None = None  # (head_low, head_high)
+        self._seen_0x4f2_valid = False
+        self._seen_0x41a_on = False
+        self._seen_sources: set[str] = set()
         self._vw_rls_dark: bool | None = None
 
         self._last_shm_write_t = -1e9
-        self._last_shm_sig: tuple[bool, str] | None = None
+        self._last_shm_sig: tuple[bool, str, bool] | None = None
 
     @classmethod
     def from_car_params(cls, CP: Any, shm_path: Path | None = None) -> VehicleCanLightDecoder:
@@ -143,6 +146,7 @@ class VehicleCanLightDecoder:
         return self._latest
 
     def _accept_candidate(self, candidate: VehicleLightReading) -> None:
+        self._seen_sources.add(candidate.source)
         current = self._latest
         if (
             current is None
@@ -152,17 +156,53 @@ class VehicleCanLightDecoder:
             self._latest = candidate
 
     def _decode_hyundai_canfd(self, address: int, dat: bytes, t: float) -> VehicleLightReading | None:
-        if address == 0x41C:
+        if address == 0x4F2:
+            if len(dat) != 8:
+                return None
+            daytime_drl = dbc_unsigned(dat, 44, 1, "le")
+            night_lowbeam = dbc_unsigned(dat, 45, 1, "le")
+            if (daytime_drl ^ night_lowbeam) != 1:
+                return None
+            self._seen_0x4f2_valid = True
+            return VehicleLightReading(
+                is_dark=bool(night_lowbeam),
+                source="hyundai_canfd:LAMP_MONITOR(0x4f2)",
+                priority=45,
+                mono_time=t,
+                is_lamp_state=True,
+            )
+        if address == 0x41A:
             if len(dat) != 8 or not any(dat):
                 return None
+            high_beam = dbc_unsigned(dat, 42, 1, "le")
+            low_beam = dbc_unsigned(dat, 46, 1, "le")
+            lamp_on = bool(low_beam or high_beam)
+            if lamp_on:
+                self._seen_0x41a_on = True
+                prio = 40
+            else:
+                prio = 40 if (self._seen_0x41a_on or self._seen_0x4f2_valid) else 25
+            return VehicleLightReading(
+                is_dark=lamp_on,
+                source="hyundai_canfd:IBU_HEADLAMP(0x41a)",
+                priority=prio,
+                mono_time=t,
+                is_lamp_state=True,
+            )
+        if address == 0x41C:
+            if len(dat) != 8:
+                return None
+            raw_level_int = dbc_unsigned(dat, 24, 10, "le")
+            if not (256 <= raw_level_int < 1023):
+                return None
             is_dark = bool(dbc_unsigned(dat, 19, 1, "be"))
-            raw_level = float(dbc_unsigned(dat, 24, 10, "le"))
             return VehicleLightReading(
                 is_dark=is_dark,
                 source="hyundai_canfd:LIGHT_SENSOR(0x41c)",
                 priority=30,
-                raw_level=raw_level,
+                raw_level=float(raw_level_int),
                 mono_time=t,
+                is_lamp_state=True,
             )
         if address == 0x11A:
             if len(dat) != 16:
@@ -207,28 +247,28 @@ class VehicleCanLightDecoder:
     def _decode_hyundai_can(self, address: int, dat: bytes, t: float) -> VehicleLightReading | None:
         if len(dat) != 8:
             return None
+        if address == 0x541:
+            head_low = dbc_unsigned(dat, 31, 1, "le")
+            head_high = dbc_unsigned(dat, 32, 1, "le")
+            return VehicleLightReading(
+                is_dark=bool(head_low or head_high),
+                source="hyundai_can:CGW1_HEADLAMP(0x541)",
+                priority=40,
+                mono_time=t,
+                is_lamp_state=True,
+            )
         if address == 0x553:
-            self._cgw2 = (
-                dbc_unsigned(dat, 16, 1, "le"),
-                dbc_unsigned(dat, 20, 1, "le"),
-                dbc_unsigned(dat, 54, 1, "le"),
+            auto_val = dbc_unsigned(dat, 16, 1, "le")
+            av_tail = dbc_unsigned(dat, 20, 1, "le")
+            auto_opt = dbc_unsigned(dat, 54, 1, "le")
+            return VehicleLightReading(
+                is_dark=bool(auto_val or av_tail),
+                source="hyundai_can:CGW2_AUTOLIGHT(0x553)",
+                priority=25 if auto_opt else 15,
+                mono_time=t,
+                is_lamp_state=False,
             )
-        elif address == 0x541:
-            self._cgw1 = (
-                dbc_unsigned(dat, 31, 1, "le"),
-                dbc_unsigned(dat, 32, 1, "le"),
-            )
-        else:
-            return None
-
-        auto_val, av_tail, auto_opt = self._cgw2 if self._cgw2 is not None else (0, 0, 0)
-        head_low, head_high = self._cgw1 if self._cgw1 is not None else (0, 0)
-        return VehicleLightReading(
-            is_dark=bool(auto_val or av_tail or head_low or head_high),
-            source="hyundai_can:CGW(0x553/0x541)",
-            priority=25 if auto_opt else 15,
-            mono_time=t,
-        )
+        return None
 
     def _decode_message(self, address: int, dat: bytes, t: float) -> VehicleLightReading | None:
         brand = self.brand
@@ -245,6 +285,7 @@ class VehicleCanLightDecoder:
                     source="toyota:LIGHT_STALK(0x622)",
                     priority=20,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             return None
         if brand == "volkswagen":
@@ -262,6 +303,7 @@ class VehicleCanLightDecoder:
                     priority=25,
                     raw_level=lux,
                     mono_time=t,
+                    is_lamp_state=False,
                 )
             if address == 0x658 and len(dat) == 8:
                 dunkel = dbc_unsigned(dat, 49, 1, "le")
@@ -270,8 +312,9 @@ class VehicleCanLightDecoder:
                 return VehicleLightReading(
                     is_dark=bool(dunkel or abblend or fern),
                     source="volkswagen:Licht_vorne_01(0x658)",
-                    priority=20,
+                    priority=35,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             return None
         if brand == "honda":
@@ -281,6 +324,7 @@ class VehicleCanLightDecoder:
                     source="honda:STALK_STATUS(0x374)",
                     priority=20,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             if address == 0x37B and len(dat) == 8:
                 low = dbc_unsigned(dat, 35, 1, "be")
@@ -290,9 +334,20 @@ class VehicleCanLightDecoder:
                     source="honda:STALK_STATUS_2(0x37b)",
                     priority=18,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             return None
         if brand == "ford":
+            if address == 0x3C3 and len(dat) == 8:
+                low_on = dbc_unsigned(dat, 4, 1, "be")
+                high_on = dbc_unsigned(dat, 1, 1, "be")
+                return VehicleLightReading(
+                    is_dark=bool(low_on or high_on),
+                    source="ford:BCM_Lamp_Stat_FD1(0x3c3)",
+                    priority=35,
+                    mono_time=t,
+                    is_lamp_state=True,
+                )
             if address == 0x083 and len(dat) == 8:
                 sns = dbc_unsigned(dat, 15, 3, "be")
                 if sns in (0, 2, 3):
@@ -302,6 +357,7 @@ class VehicleCanLightDecoder:
                         priority=25,
                         raw_level=float(sns),
                         mono_time=t,
+                        is_lamp_state=False,
                     )
                 if sns in (1, 4):
                     return VehicleLightReading(
@@ -310,6 +366,7 @@ class VehicleCanLightDecoder:
                         priority=25,
                         raw_level=float(sns),
                         mono_time=t,
+                        is_lamp_state=False,
                     )
             return None
         if brand == "tesla":
@@ -319,6 +376,7 @@ class VehicleCanLightDecoder:
                     source="tesla:UI_status2(0x3df)",
                     priority=25,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             return None
         if brand == "subaru":
@@ -330,6 +388,7 @@ class VehicleCanLightDecoder:
                     source="subaru:BodyInfo(0x3ac)",
                     priority=20,
                     mono_time=t,
+                    is_lamp_state=True,
                 )
             return None
         if brand == "gm":
@@ -343,6 +402,7 @@ class VehicleCanLightDecoder:
                         source="gm:Body_Info_FOB(0x310)",
                         priority=20,
                         mono_time=t,
+                        is_lamp_state=True,
                     )
             return None
         return None
@@ -392,7 +452,7 @@ class VehicleCanLightDecoder:
         t = time.monotonic() if now is None else float(now)
         if (t - latest.mono_time) > VEHICLE_LIGHT_STALE_S:
             return False
-        sig = (latest.is_dark, latest.source)
+        sig = (latest.is_dark, latest.source, latest.is_lamp_state)
         if sig == self._last_shm_sig and (t - self._last_shm_write_t) < VEHICLE_LIGHT_SHM_HEARTBEAT_S:
             return False
         payload = json.dumps(
@@ -402,6 +462,8 @@ class VehicleCanLightDecoder:
                 "priority": int(latest.priority),
                 "raw_level": latest.raw_level,
                 "mono_time": float(latest.mono_time),
+                "is_lamp_state": bool(latest.is_lamp_state),
+                "seen_sources": sorted(self._seen_sources),
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -441,6 +503,7 @@ def read_vehicle_light_shm(shm_path: Path = VEHICLE_LIGHT_SHM_PATH) -> VehicleLi
     mono_time = doc.get("mono_time")
     priority = doc.get("priority", 10)
     raw_level = doc.get("raw_level")
+    is_lamp_state = bool(doc.get("is_lamp_state", False))
     if type(is_dark) is not bool or not isinstance(source, str) or not source:
         return None
     try:
@@ -464,6 +527,7 @@ def read_vehicle_light_shm(shm_path: Path = VEHICLE_LIGHT_SHM_PATH) -> VehicleLi
         priority=prio_i,
         raw_level=level_f,
         mono_time=mono_f,
+        is_lamp_state=is_lamp_state,
     )
 
 
@@ -474,12 +538,14 @@ class VehicleLightThemeDetector:
         self,
         *,
         shm_path: Path | None = None,
+        lamp_hold_seconds: float = VEHICLE_LIGHT_LAMP_HOLD_S,
         dark_hold_seconds: float = VEHICLE_LIGHT_DARK_HOLD_S,
         light_hold_seconds: float = VEHICLE_LIGHT_LIGHT_HOLD_S,
         stale_seconds: float = VEHICLE_LIGHT_STALE_S,
         shm_poll_seconds: float = VEHICLE_LIGHT_SHM_POLL_S,
     ) -> None:
         self.shm_path = VEHICLE_LIGHT_SHM_PATH if shm_path is None else Path(shm_path)
+        self.lamp_hold_seconds = float(lamp_hold_seconds)
         self.dark_hold_seconds = float(dark_hold_seconds)
         self.light_hold_seconds = float(light_hold_seconds)
         self.stale_seconds = float(stale_seconds)
@@ -562,8 +628,11 @@ class VehicleLightThemeDetector:
             self._pending_since = t
             return self._is_dark
 
-        hold = self.dark_hold_seconds if target else self.light_hold_seconds
-        if (t - self._pending_since) >= hold:
+        if reading.is_lamp_state:
+            hold = self.lamp_hold_seconds
+        else:
+            hold = self.dark_hold_seconds if target else self.light_hold_seconds
+        if (t - self._pending_since) + 1e-9 >= hold:
             self._is_dark = target
             self._pending_target = None
             self._pending_since = None

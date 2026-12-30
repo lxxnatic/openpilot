@@ -209,16 +209,25 @@ def test_vehicle_can_light_decoder_hyundai_canfd_priority_and_crc():
   dec.update_can_list([[_pack_can_msg(0x2BA, f2ba_dark, src=6)]], now=5.0)
   assert dec.latest is not None and dec.latest.source == "hyundai_canfd:FR_CMR_04(0x2ba)" and dec.latest.is_dark is True
 
-  # 0x41C LIGHT_SENSOR (priority 30) overrides immediately; all-zero payload ignored
+  # 0x41C LIGHT_SENSOR (priority 30, is_lamp_state=True) overrides 0x11A/0x2BA;
+  # all-zero and invalid LIGHT_LEVEL (0, 255, 1023) are rejected.
   assert dec.update_message(0x41C, bytes(8), src=0, now=5.1) is None
+  for invalid_lvl in (0, 255, 1023):
+    b_inv = bytearray(8)
+    _set_be_bits(b_inv, 19, 1, 1)
+    _set_le_bits(b_inv, 24, 10, invalid_lvl)
+    assert dec.update_message(0x41C, bytes(b_inv), src=0, now=5.15) is None
+  assert dec.latest.source == "hyundai_canfd:FR_CMR_04(0x2ba)"
+
   b41c = bytearray(8)
   _set_be_bits(b41c, 19, 1, 1)
-  _set_le_bits(b41c, 24, 10, 42)
+  _set_le_bits(b41c, 24, 10, 280)
   dec.update_message(0x41C, bytes(b41c), src=0, now=5.2)
   assert dec.latest is not None
   assert dec.latest.source == "hyundai_canfd:LIGHT_SENSOR(0x41c)"
   assert dec.latest.is_dark is True
-  assert dec.latest.raw_level == 42.0
+  assert dec.latest.raw_level == 280.0
+  assert dec.latest.is_lamp_state is True
 
   b41c_light = bytearray(8)
   _set_be_bits(b41c_light, 19, 1, 0)
@@ -230,41 +239,104 @@ def test_vehicle_can_light_decoder_hyundai_canfd_priority_and_crc():
   dec.update_message(0x11A, f11a_dark, src=4, now=6.0)
   assert dec.latest.source == "hyundai_canfd:LIGHT_SENSOR(0x41c)" and dec.latest.is_dark is False
 
+  # 0x41A IBU_HEADLAMP_41A: unconfirmed LOW_BEAM_ON=0 (prio 25) does NOT override fresh 0x41C (prio 30)
+  b41a_off = bytearray(8)
+  b41a_off[0] = 0x01  # non-zero payload so any(dat) is True
+  r_41a_off = dec.update_message(0x41A, bytes(b41a_off), src=0, now=6.1)
+  assert r_41a_off is not None and r_41a_off.priority == 25 and r_41a_off.is_dark is False
+  assert dec.latest.source == "hyundai_canfd:LIGHT_SENSOR(0x41c)"
+
+  # On a fresh decoder without 0x41C, unconfirmed 0x41A (prio 25) beats 0x11A (prio 20)
+  dec_no41c = VehicleCanLightDecoder(brand="hyundai", is_canfd=True)
+  dec_no41c.update_message(0x11A, f11a_dark, src=4, now=1.0)
+  dec_no41c.update_message(0x41A, bytes(b41a_off), src=0, now=1.1)
+  assert dec_no41c.latest is not None
+  assert dec_no41c.latest.source == "hyundai_canfd:IBU_HEADLAMP(0x41a)"
+  assert dec_no41c.latest.is_dark is False and dec_no41c.latest.is_lamp_state is True
+
+  # Once 0x41A sees LOW_BEAM_ON=1 (bit 46), it latches confirmed (prio 40) and overrides 0x41C
+  b41a_on = bytearray(8)
+  _set_le_bits(b41a_on, 46, 1, 1)
+  dec.update_message(0x41A, bytes(b41a_on), src=0, now=6.2)
+  assert dec.latest.source == "hyundai_canfd:IBU_HEADLAMP(0x41a)"
+  assert dec.latest.is_dark is True and dec.latest.priority == 40 and dec.latest.is_lamp_state is True
+  # Confirmed 0x41A=OFF also stays prio 40 and overrides 0x41C=DARK
+  dec.update_message(0x41C, bytes(b41c), src=0, now=6.3)
+  assert dec.latest.source == "hyundai_canfd:IBU_HEADLAMP(0x41a)" and dec.latest.is_dark is True
+  dec.update_message(0x41A, bytes(b41a_off), src=0, now=6.4)
+  assert dec.latest.source == "hyundai_canfd:IBU_HEADLAMP(0x41a)"
+  assert dec.latest.is_dark is False and dec.latest.priority == 40
+
+  # 0x4F2 LAMP_MONITOR_4F2 (prio 45): reject (0, 0) and (1, 1); accept mutually exclusive bits 44/45
+  b4f2_00 = bytearray(8)
+  assert dec.update_message(0x4F2, bytes(b4f2_00), src=0, now=6.5) is None
+  b4f2_11 = bytearray(8)
+  _set_le_bits(b4f2_11, 44, 1, 1)
+  _set_le_bits(b4f2_11, 45, 1, 1)
+  assert dec.update_message(0x4F2, bytes(b4f2_11), src=0, now=6.5) is None
+
+  b4f2_night = bytearray(8)
+  _set_le_bits(b4f2_night, 45, 1, 1)  # NIGHT_LOWBEAM_MODE=1, DAYTIME_DRL_MODE=0
+  dec.update_message(0x4F2, bytes(b4f2_night), src=0, now=6.6)
+  assert dec.latest.source == "hyundai_canfd:LAMP_MONITOR(0x4f2)"
+  assert dec.latest.is_dark is True and dec.latest.priority == 45 and dec.latest.is_lamp_state is True
+
+  # 0x41A cannot override fresh 0x4F2
+  dec.update_message(0x41A, bytes(b41a_off), src=0, now=6.7)
+  assert dec.latest.source == "hyundai_canfd:LAMP_MONITOR(0x4f2)" and dec.latest.is_dark is True
+
+  b4f2_day = bytearray(8)
+  _set_le_bits(b4f2_day, 44, 1, 1)  # DAYTIME_DRL_MODE=1, NIGHT_LOWBEAM_MODE=0
+  dec.update_message(0x4F2, bytes(b4f2_day), src=0, now=6.8)
+  assert dec.latest.source == "hyundai_canfd:LAMP_MONITOR(0x4f2)"
+  assert dec.latest.is_dark is False and dec.latest.priority == 45
+
 
 def test_vehicle_can_light_decoder_other_brands():
   from selfdrive.carrot.cluster.vehicle_light_sensor import VehicleCanLightDecoder
 
-  # Hyundai Classic CAN CGW2 (0x553) + CGW1 (0x541)
+  # Hyundai Classic CAN: CGW2 (0x553) fallback vs CGW1 (0x541) actual headlamp state
   hk = VehicleCanLightDecoder(brand="hyundai", is_canfd=False)
   cgw2 = bytearray(8)
   _set_le_bits(cgw2, 54, 1, 1)  # AutoLightOption
   _set_le_bits(cgw2, 16, 1, 1)  # AutoLightValue = dark
+  _set_le_bits(cgw2, 20, 1, 1)  # AvTail = on
   hk.update_message(0x553, bytes(cgw2), src=0, now=1.0)
-  assert hk.latest is not None and hk.latest.is_dark is True and hk.latest.priority == 25
-  _set_le_bits(cgw2, 16, 1, 0)
-  hk.update_message(0x553, bytes(cgw2), src=0, now=1.2)
-  assert hk.latest.is_dark is False
+  assert hk.latest is not None
+  assert hk.latest.source == "hyundai_can:CGW2_AUTOLIGHT(0x553)"
+  assert hk.latest.is_dark is True and hk.latest.priority == 25 and hk.latest.is_lamp_state is False
+
+  # CGW1 with HeadLampLow=0/HeadLampHigh=0 overrides CGW2 AutoLightValue/AvTail
   cgw1 = bytearray(8)
-  _set_le_bits(cgw1, 31, 1, 1)  # HeadLampLow
+  hk.update_message(0x541, bytes(cgw1), src=0, now=1.1)
+  assert hk.latest.source == "hyundai_can:CGW1_HEADLAMP(0x541)"
+  assert hk.latest.is_dark is False and hk.latest.priority == 40 and hk.latest.is_lamp_state is True
+
+  # Subsequent CGW2 with AutoLightValue=1 does NOT override fresh CGW1
+  hk.update_message(0x553, bytes(cgw2), src=0, now=1.2)
+  assert hk.latest.source == "hyundai_can:CGW1_HEADLAMP(0x541)" and hk.latest.is_dark is False
+
+  _set_le_bits(cgw1, 31, 1, 1)  # HeadLampLow=1
   hk.update_message(0x541, bytes(cgw1), src=0, now=1.4)
-  assert hk.latest.is_dark is True
+  assert hk.latest.source == "hyundai_can:CGW1_HEADLAMP(0x541)" and hk.latest.is_dark is True
 
   # Toyota LIGHT_STALK (0x622)
   ty = VehicleCanLightDecoder(brand="toyota")
   b622 = bytearray(8)
   _set_be_bits(b622, 29, 1, 1)
   ty.update_message(0x622, bytes(b622), src=0, now=1.0)
-  assert ty.latest is not None and ty.latest.is_dark is True
+  assert ty.latest is not None and ty.latest.is_dark is True and ty.latest.is_lamp_state is True
   b622_off = bytearray(8)
   ty.update_message(0x622, bytes(b622_off), src=0, now=1.5)
   assert ty.latest.is_dark is False
 
-  # VW RLS_01 (0x5A0) lux hysteresis + Licht_vorne_01 (0x658)
+  # VW RLS_01 (0x5A0) lux hysteresis + Licht_vorne_01 (0x658, prio 35 overrides immediately)
   vw = VehicleCanLightDecoder(brand="volkswagen")
   rls_dark = bytearray(8)
   _set_le_bits(rls_dark, 8, 10, 20)  # 120 lux <= 150 -> dark
   vw.update_message(0x5A0, bytes(rls_dark), src=0, now=1.0)
   assert vw.latest is not None and vw.latest.is_dark is True and vw.latest.raw_level == 120.0
+  assert vw.latest.is_lamp_state is False
   rls_mid = bytearray(8)
   _set_le_bits(rls_mid, 8, 10, 40)  # 240 lux -> hold dark
   vw.update_message(0x5A0, bytes(rls_mid), src=0, now=1.5)
@@ -275,8 +347,25 @@ def test_vehicle_can_light_decoder_other_brands():
   assert vw.latest.is_dark is False
   lv = bytearray(8)
   _set_le_bits(lv, 49, 1, 1)
-  vw.update_message(0x658, bytes(lv), src=0, now=6.0)
-  assert vw.latest.source == "volkswagen:Licht_vorne_01(0x658)" and vw.latest.is_dark is True
+  vw.update_message(0x658, bytes(lv), src=0, now=2.1)
+  assert vw.latest.source == "volkswagen:Licht_vorne_01(0x658)"
+  assert vw.latest.is_dark is True and vw.latest.priority == 35 and vw.latest.is_lamp_state is True
+
+  # Ford BCM_Lamp_Stat_FD1 (0x3C3, prio 35) overrides ambient LghtAmb_D_Sns (0x083, prio 25)
+  fd = VehicleCanLightDecoder(brand="ford")
+  amb_light = bytearray(8)
+  _set_be_bits(amb_light, 15, 3, 1)  # Light
+  fd.update_message(0x083, bytes(amb_light), src=0, now=1.0)
+  assert fd.latest is not None and fd.latest.is_dark is False and fd.latest.priority == 25
+  assert fd.latest.is_lamp_state is False
+  bcm_low_on = bytearray(8)
+  _set_be_bits(bcm_low_on, 4, 1, 1)  # HeadLampLoActv_B_Stat = On
+  fd.update_message(0x3C3, bytes(bcm_low_on), src=0, now=1.1)
+  assert fd.latest.source == "ford:BCM_Lamp_Stat_FD1(0x3c3)"
+  assert fd.latest.is_dark is True and fd.latest.priority == 35 and fd.latest.is_lamp_state is True
+  bcm_off = bytearray(8)
+  fd.update_message(0x3C3, bytes(bcm_off), src=0, now=1.2)
+  assert fd.latest.is_dark is False
 
   # GM Body_Info_FOB (0x310) len==6 only (2-byte ASCMHeadlight ignored)
   gm = VehicleCanLightDecoder(brand="gm")
@@ -285,7 +374,7 @@ def test_vehicle_can_light_decoder_other_brands():
   _set_be_bits(gm_night, 5, 1, 0)  # valid
   _set_be_bits(gm_night, 7, 2, 1)  # Night
   gm.update_message(0x310, bytes(gm_night), src=0, now=1.1)
-  assert gm.latest is not None and gm.latest.is_dark is True
+  assert gm.latest is not None and gm.latest.is_dark is True and gm.latest.is_lamp_state is True
   gm_day = bytearray(6)
   _set_be_bits(gm_day, 5, 1, 0)
   _set_be_bits(gm_day, 7, 2, 2)  # Day
@@ -294,9 +383,12 @@ def test_vehicle_can_light_decoder_other_brands():
 
 
 def test_vehicle_light_detector_shm_roundtrip_and_debounce(tmp_path):
+  import json
   from selfdrive.carrot.cluster.vehicle_light_sensor import (
     VehicleCanLightDecoder,
+    VehicleLightReading,
     VehicleLightThemeDetector,
+    read_vehicle_light_shm,
   )
 
   shm_path = tmp_path / "lxxnatic-vehicle-light.json"
@@ -306,32 +398,35 @@ def test_vehicle_light_detector_shm_roundtrip_and_debounce(tmp_path):
   # Missing file returns None
   assert det.update_from_shm(now=10.0) is None
 
-  # First valid reading latches immediately
+  # First valid reading latches immediately; SHM JSON includes is_lamp_state & seen_sources
   b_light = bytearray(8)
   _set_be_bits(b_light, 19, 1, 0)
   _set_le_bits(b_light, 24, 10, 500)
   dec.update_message(0x41C, bytes(b_light), src=0, now=10.0)
   assert dec.publish_shm_if_needed(now=10.0) is True
   assert dec.publish_shm_if_needed(now=10.5) is False  # rate-limited heartbeat
+  doc = json.loads(shm_path.read_text(encoding="utf-8"))
+  assert doc["is_lamp_state"] is True
+  assert doc["seen_sources"] == ["hyundai_canfd:LIGHT_SENSOR(0x41c)"]
   assert det.update_from_shm(now=10.1) is False
   assert det.summary() == "vehicle hyundai_canfd:LIGHT_SENSOR(0x41c) level=500"
 
-  # Light -> Dark requires 1.0s hold
+  # Lamp/auto-light state uses fast 0.2s glitch filter for Light -> Dark
   b_dark = bytearray(8)
   _set_be_bits(b_dark, 19, 1, 1)
-  _set_le_bits(b_dark, 24, 10, 12)
+  _set_le_bits(b_dark, 24, 10, 280)
   dec.update_message(0x41C, bytes(b_dark), src=0, now=11.0)
   assert dec.publish_shm_if_needed(now=11.0) is True
   assert det.update_from_shm(now=11.0) is False
-  assert det.update_from_shm(now=11.8) is False
-  assert det.update_from_shm(now=12.0) is True
+  assert det.update_from_shm(now=11.1) is False
+  assert det.update_from_shm(now=11.2) is True
 
-  # Dark -> Light requires 2.0s hold
+  # Lamp/auto-light state also uses 0.2s glitch filter for Dark -> Light
   dec.update_message(0x41C, bytes(b_light), src=0, now=13.0)
   dec.publish_shm_if_needed(now=13.0)
   assert det.update_from_shm(now=13.0) is True
-  assert det.update_from_shm(now=14.8) is True
-  assert det.update_from_shm(now=15.0) is False
+  assert det.update_from_shm(now=13.1) is True
+  assert det.update_from_shm(now=13.2) is False
 
   # Heartbeat after 1s writes again (still carries mono_time=13.0); >10s stale resets to None
   assert dec.publish_shm_if_needed(now=14.1) is True
@@ -339,6 +434,22 @@ def test_vehicle_light_detector_shm_roundtrip_and_debounce(tmp_path):
   assert det.update_from_shm(now=23.5) is None
   dec.clear_shm()
   assert not shm_path.exists()
+
+  # Non-lamp ambient reading keeps full 1.0s dark / 2.0s light debounce
+  det_amb = VehicleLightThemeDetector(shm_poll_seconds=0.0)
+  assert det_amb.update_reading(VehicleLightReading(False, "test:amb", 20, mono_time=1.0, is_lamp_state=False), now=1.0) is False
+  assert det_amb.update_reading(VehicleLightReading(True, "test:amb", 20, mono_time=2.0, is_lamp_state=False), now=2.0) is False
+  assert det_amb.update_reading(VehicleLightReading(True, "test:amb", 20, mono_time=2.8, is_lamp_state=False), now=2.8) is False
+  assert det_amb.update_reading(VehicleLightReading(True, "test:amb", 20, mono_time=3.0, is_lamp_state=False), now=3.0) is True
+  assert det_amb.update_reading(VehicleLightReading(False, "test:amb", 20, mono_time=4.0, is_lamp_state=False), now=4.0) is True
+  assert det_amb.update_reading(VehicleLightReading(False, "test:amb", 20, mono_time=5.8, is_lamp_state=False), now=5.8) is True
+  assert det_amb.update_reading(VehicleLightReading(False, "test:amb", 20, mono_time=6.0, is_lamp_state=False), now=6.0) is False
+
+  # Backward compatibility: legacy SHM JSON without is_lamp_state defaults to False
+  legacy_shm = tmp_path / "legacy.json"
+  legacy_shm.write_text(json.dumps({"is_dark": True, "source": "legacy:src", "mono_time": 10.0}), encoding="utf-8")
+  legacy_r = read_vehicle_light_shm(legacy_shm)
+  assert legacy_r is not None and legacy_r.is_dark is True and legacy_r.is_lamp_state is False
 
 
 def test_kst_clock_text_12h_omits_period_and_leading_hour_zero():
