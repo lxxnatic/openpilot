@@ -45,9 +45,13 @@ def test_zero_carrot_nas_urls_in_new_jetlink_files():
     ROOT / "selfdrive" / "carrot" / "web" / "src" / "features" / "tools" / "jetlink_model.js",
   ]
   targets.extend((ROOT / "jetlink_repo" / "jetlink").rglob("*.py"))
+  allowed_parallax = 'PARALLAX_URL = "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx"'
   for path in targets:
-    text = path.read_text(encoding="utf-8")
-    assert "shind0.synology.me" not in text, f"Unexpected Carrot NAS URL in {path}"
+    for line in path.read_text(encoding="utf-8").splitlines():
+      if "shind0.synology.me" in line:
+        assert path == ROOT / "openpilot" / "jetlink_models.py" and line.strip() == allowed_parallax, (
+          f"Unexpected Carrot NAS URL in {path}: {line}"
+        )
 
 
 def test_jetlink_models_catalog_integrity():
@@ -282,4 +286,83 @@ def test_egpu_model_web_api_jetlink_endpoints(monkeypatch, tmp_path):
   # 3. Wi-Fi view reflects enabled/editable state
   wv = mod.wifi_view(FakeParams())
   assert wv == {"enabled": True, "editable": True, "state": "off", "trusted": False, "peer": None}
+
+
+def test_parallax_model_selection_and_catalog_compat(monkeypatch, tmp_path):
+  _ensure_paths()
+  from jetlink.spec import PARALLAX_BYTES, PARALLAX_SHA
+  from openpilot import jetlink_catalog as jc
+  from openpilot import jetlink_models as jm
+  from openpilot.jetlink_adapter import DriveModelSelection, MODEL_KEY, NEXT_MODEL_KEY, USB_KEY
+
+  store = {USB_KEY: True, "IsOffroad": True, "IsOnroad": False, "ParallaxMode": 0, MODEL_KEY: {"sha256": jm.SPRINGBOCK}}
+
+  class FakeParams:
+    def get_bool(self, k): return bool(store.get(k, False))
+    def get_int(self, k): return int(store.get(k, 0))
+    def get(self, k): return store.get(k)
+    def put(self, k, v, block=False): store[k] = v
+    def remove(self, k): store.pop(k, None)
+
+  p = FakeParams()
+  assert not jm.parallax_requested(p)
+  assert jm.base_sha(PARALLAX_SHA) == jm.SPRINGBOCK
+  assert jm.effective_sha(p, jm.SPRINGBOCK) == jm.SPRINGBOCK
+  assert jm.effective_sha(p, jm.FAIRY) == jm.FAIRY
+  assert jm.lookup(PARALLAX_SHA)[0] == "Springbok + Parallax V4.4.6"
+
+  # Enabling ParallaxMode=3 promotes Springbok -> PARALLAX_SHA offroad, leaves Fairy untouched.
+  store["ParallaxMode"] = 3
+  assert jm.parallax_requested(p)
+  assert jm.effective_sha(p, jm.SPRINGBOCK) == PARALLAX_SHA
+  assert jm.effective_sha(p, jm.FAIRY) == jm.FAIRY
+  sel = DriveModelSelection()
+  sel.update(p, started=False)
+  assert store[MODEL_KEY]["sha256"] == PARALLAX_SHA
+
+  # Disabling ParallaxMode demotes PARALLAX_SHA -> SPRINGBOCK.
+  store["ParallaxMode"] = 0
+  assert jm.effective_sha(p, PARALLAX_SHA) == jm.SPRINGBOCK
+  sel.update(p, started=False)
+  assert store[MODEL_KEY]["sha256"] == jm.SPRINGBOCK
+
+  # Remote catalog collision guards.
+  base = [{"sha": sha, "size": row[1]} for sha, row in jm.MODELS.items()]
+  assert jc.parse(json.dumps(base).encode()) == {}
+  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax V4.4.6", "jetlink": "standard-v1"}]
+  assert jc.parse(json.dumps(with_px).encode()) == {}
+  for bad_row in (
+    {"sha": PARALLAX_SHA, "size": PARALLAX_BYTES - 1},
+    {"sha": PARALLAX_SHA[:16] + "0" * 48, "size": 123, "name": "Collide", "jetlink": "standard-v1"},
+    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax V4.4.6", "jetlink": "standard-v1"},
+  ):
+    with pytest.raises(ValueError):
+      jc.parse(json.dumps(base + [bad_row]).encode())
+
+  # egpu_model.jetson_library() exposes Parallax entry right after Springbok plus base SHAs.
+  fake_aiohttp = types.ModuleType("aiohttp")
+  fake_aiohttp.web = SimpleNamespace(Request=object, Response=object, Application=object, json_response=lambda d, **kw: d)
+  monkeypatch.setitem(sys.modules, "aiohttp", fake_aiohttp)
+  spec = importlib.util.spec_from_file_location(
+    "openpilot.selfdrive.carrot.server.features.egpu_model_px_test",
+    ROOT / "selfdrive" / "carrot" / "server" / "features" / "egpu_model.py",
+  )
+  mod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(mod)
+  monkeypatch.setattr(mod, "HAS_PARAMS", True)
+  monkeypatch.setattr(mod, "Params", lambda: p)
+  monkeypatch.setattr("openpilot.selfdrive.modeld.model_library.status", lambda: {"models": [], "selected": "stock"})
+  monkeypatch.setattr("openpilot.jetlink_adapter.adapter", lambda: SimpleNamespace(model_root=lambda: tmp_path))
+
+  store["ParallaxMode"] = 2
+  store[MODEL_KEY] = {"sha256": PARALLAX_SHA}
+  store[NEXT_MODEL_KEY] = {"sha256": jm.SPRINGBOCK}
+  lib = mod.jetson_library()
+  shas = [row[0] for row in lib["orin_models"]]
+  assert shas[shas.index(jm.SPRINGBOCK) + 1] == PARALLAX_SHA
+  assert lib["orin_model"] == PARALLAX_SHA
+  assert lib["orin_base_model"] == jm.SPRINGBOCK
+  assert lib["orin_next_model"] is None
+  assert lib["orin_next_base_model"] is None
+
 

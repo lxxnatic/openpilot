@@ -35,12 +35,18 @@ from selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.selfdrive.carrot.carrot_controls import CarrotControls
+from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
+from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection
 Desire = log.Desire
 LAT_ACCEL_LIMIT_RATE = 0.5  # m/s^2 per second: lowering LatAccelMaxLow from 4.5 to 3.0 takes 3 s, also in a curve
+
+
+def _boottime() -> float:
+  return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
 
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
@@ -96,6 +102,8 @@ class Controls:
     self.laneless_curvature = self.read_laneless_curvature()
     self.lanefull_mode_enabled = False
     self.dynamics_follower = DynamicsFollower(self.CP)   # VehicleCenterToFrontRatio, from paramsd's snapshot
+    self.px_steering = ParallaxSteering()
+    self.parallax_lat_active = False
 
   def read_lat_accel_limits(self) -> tuple[float, float]:
     # Params.get casts in Python (a corrupt value becomes None); get_int's native std::stoi would abort on one
@@ -198,10 +206,17 @@ class Controls:
     if not CC.longActive:
       self.LoC.reset()
 
+    now_boot = _boottime()
+    parallax = carrot_cruise_candidate(self.sm, CS, CC.longActive, now_boot, self.params)
+    parallax_lat = self.px_steering.select(now_boot, CS, model_v2.meta, parallax, CC.latActive)
+    self.parallax_lat_active = parallax_lat
+
     # accel PID loop
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
     t_since_plan = (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL
-    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'])
+    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'],
+                                           parallax=parallax)
+    actuators.parallaxActive = bool(self.LoC.parallax_trim > 0. if decel_only(parallax) else parallax is not None)
     actuators.accel = float(accel)
     actuators.aTarget = float(aTarget)
     actuators.jerk = float(jerk)
@@ -229,6 +244,8 @@ class Controls:
                           CS.leftBlinker or CS.rightBlinker
     if not CC.latActive:
       new_desired_curvature = self.curvature
+    elif parallax_lat:
+      new_desired_curvature = self.px_steering.target(CS, model_v2.meta, parallax.parallaxCurvature, self.desired_curvature, DT_CTRL)
     elif self.lanefull_mode_enabled:
       if len(lat_plan.curvatures) == 0:
         new_desired_curvature = self.curvature
@@ -397,7 +414,9 @@ class Controls:
 
     cs.activeLaneLine = self.lanefull_mode_enabled
     # the clamp's ding: only while its laneless correction ran this cycle and steering is active (no stale True)
-    cs.clampSteerActive = bool(self.clamp_steer_ran and self.clamp_steer.alert_active and CC.latActive)
+    cs.clampSteerActive = bool(self.clamp_steer_ran and self.clamp_steer.alert_active and CC.latActive and
+                               not self.parallax_lat_active)
+    cs.parallaxSteeringActive = bool(self.px_steering.active)
     self.pm.send('controlsState', dat)
 
     # carControl

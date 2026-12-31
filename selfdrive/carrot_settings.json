@@ -390,6 +390,7 @@
               "en": "LXXNATIC Cruise",
               "zh": "LXXNATIC 巡航",
               "params": [
+                "ParallaxMode",
                 "CruiseEcoControl",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
@@ -1098,6 +1099,25 @@
     },
     {
       "group": "크루즈",
+      "name": "ParallaxMode",
+      "title": "패럴랙스(Parallax) 모드(0)",
+      "descr": "Parallax V4.4.6 주행 보조 적용 범위\n0: 기능 off\n1: 가감속에 적용\n2: 가감속과 조향에 적용\n3: 필요한 구간에서만 자동으로 적용(자동 감지)\n\n차로 변경 중이거나 운전자 조향이 감지되면 기본 조향으로 자동 전환됩니다.\nLFA 버튼 작동 모드를 2로 설정 후 LFA 버튼을 짧게 눌러 켜고 끌 수 있습니다(모드 3은 부팅 시 안전을 위해 꺼짐 상태로 시작).\n모드 1~3은 Jetson Orin Nano + Springbok 모델이 필요하며, 콤마4 화면의 PX 표시가 회색이면 대기, 녹색이면 작동 중입니다.",
+      "related": [
+        "LfaButtonMode"
+      ],
+      "egroup": "CRUISE",
+      "etitle": "Parallax Mode(0)",
+      "edescr": "Parallax V4.4.6 driving assist scope\n0: Off\n1: Acceleration & braking only\n2: Acceleration, braking & steering\n3: Auto-detect required sections\n\nFalls back to standard steering during lane changes or driver steering.\nSet LFA Button Mode to 2 and tap LFA to arm/disarm (Mode 3 starts disarmed at boot).\nModes 1-3 require Jetson Orin Nano + Springbok. On comma 4, gray PX means standby and green PX means active.",
+      "cgroup": "巡航设置",
+      "ctitle": "Parallax 模式(0)",
+      "cdescr": "Parallax V4.4.6 辅助范围\n0: 关闭\n1: 仅应用于加减速\n2: 应用于加减速和转向\n3: 仅在需要的路段自动应用(自动检测)\n\n变道或检测到驾驶员转向时自动恢复默认转向。\n将 LFA 按钮模式设为 2 后短按 LFA 可开启/关闭（模式 3 启动时默认关闭）。\n模式 1~3 需要 Jetson Orin Nano + Springbok。comma 4 上灰色 PX 为待命，绿色 PX 为工作中。",
+      "min": 0,
+      "max": 3,
+      "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "크루즈",
       "name": "CarrotCruiseDecel",
       "title": "LXXNATIC 크루즈감속도x0.01(-1)",
       "descr": "LXXNATIC 크루즈 감속도 지정\n -1:크루즈OFF",
@@ -1614,13 +1634,16 @@
       "group": "버튼설정",
       "name": "LfaButtonMode",
       "title": "LFA버튼작동모드(0)",
-      "descr": "0:일반\n 1:감속정지&Ready\n 2:LXXNATIC 크루즈",
+      "descr": "0:일반\n 1:감속정지&Ready\n 2:LXXNATIC 크루즈 / 패럴랙스 전환",
+      "related": [
+        "ParallaxMode"
+      ],
       "egroup": "BUTN",
       "etitle": "LFA Button Mode(0)",
-      "edescr": "0:General, 1:Decel&Stop, leadCar ready, 2:LXXNATICCruise",
+      "edescr": "0:General, 1:Decel&Stop, leadCar ready, 2:LXXNATICCruise / Parallax toggle",
       "cgroup": "按键设置",
       "ctitle": "LFA 按钮模式(0)",
-      "cdescr": "0: 常规, 1: 减速并停止/前车就绪, 2: LXXNATIC 巡航",
+      "cdescr": "0: 常规, 1: 减速并停止/前车就绪, 2: LXXNATIC 巡航 / Parallax 切换",
       "min": 0,
       "max": 2,
       "default": 0,

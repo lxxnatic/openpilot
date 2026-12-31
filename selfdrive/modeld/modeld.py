@@ -33,6 +33,7 @@ from openpilot.selfdrive.modeld.helpers import (get_tg_input_devices, modeld_pkl
                                                 usbgpu_compiled_path, usbgpu_pcie_not_ready, usbgpu_present,
                                                 wait_for_usbgpu_present)
 from openpilot.selfdrive.modeld.egpu_events import log_event
+from openpilot.selfdrive.modeld.parallax import policy as parallax
 
 PROCESS_NAME = "selfdrive.modeld.modeld"
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
@@ -493,7 +494,7 @@ def main(demo=False):
 
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
-  sm = SubMaster(["deviceState", "carState", "selfdriveState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "liveDelay", "carrotMan", "radarState"])
+  sm = SubMaster(["deviceState", "carState", "selfdriveState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "liveDelay", "carrotMan", "radarState", "controlsState"])
 
   publish_state = PublishState()
   params = Params()
@@ -506,10 +507,16 @@ def main(demo=False):
 
   model_transform_main = np.zeros((3, 3), dtype=np.float32)
   model_transform_extra = np.zeros((3, 3), dtype=np.float32)
+  device_from_calib_euler = np.zeros(3, dtype=np.float32)
+  calib_done = False
+  dc = None
   live_calib_seen = False
   buf_main, buf_extra = None, None
   meta_main = FrameMeta()
   meta_extra = FrameMeta()
+  px_sensors = None
+  px_mode = 0
+  px_calibrated = False
 
 
   if demo:
@@ -645,7 +652,21 @@ def main(demo=False):
         'action_t': np.array([lat_action_t, long_action_t], dtype=np.float32),
       }
 
-      camera_ready = time.monotonic()
+      inference_started = time.monotonic()
+      camera_ready = inference_started
+      if link is not None:
+        px_mode = params.get_int("ParallaxMode")
+        px_calibrated = use_extra_client and calib_done and dc is not None and not prepare_only
+        if model.chestnut and getattr(getattr(model, 'spec', None), 'sha256', None) == parallax.PARALLAX_SHA:
+          if px_sensors is None:
+            from openpilot.selfdrive.modeld.parallax.sensors import Sensors
+            px_sensors = Sensors(messaging, cloudlog)
+          req = parallax.sample(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started, traffic_convention)
+          audio = px_sensors.read_audio(active=req is not None)
+          if req is not None:
+            inputs['_parallax_req'] = px_sensors.local(req, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
+        elif px_sensors is not None:
+          px_sensors = None
       mt1 = time.perf_counter()
       if hasattr(model, 'update'):
         model.update(sm, meta_main)
@@ -714,6 +735,12 @@ def main(demo=False):
           lat_delay_dynamic = sm["liveDelay"].lateralDelay + lat_smooth_seconds_dynamic
 
         action = get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego, lat_smooth_seconds_dynamic, vEgoStopping)
+        if link is not None and model.chestnut:
+          parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
+          model_output.pop('_parallax_horn', None)
+          model_output.pop('_parallax_scene', None)
+          if action.parallaxMode:
+            modelv2_send.modelV2.parallaxHead = parallax.HEAD
         prev_action = action
         model_output_valid = live_calib_seen and getattr(model, 'output_valid', True)
         fill_model_msg(modelv2_send, model_output, action,

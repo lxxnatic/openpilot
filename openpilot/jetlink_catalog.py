@@ -20,7 +20,7 @@ def cache_path():
 
 
 def parse(data):
-  from openpilot.jetlink_models import BEHAVIOR_SOURCE, MODELS
+  from openpilot.jetlink_models import BEHAVIOR_SOURCE, MODELS, PARALLAX_ENTRY
   from jetlink.spec import PARALLAX_BYTES, PARALLAX_SHA
   if len(data) > LIMIT:
     raise ValueError("oversized Jetlink catalog")
@@ -29,7 +29,7 @@ def parse(data):
     raise ValueError("invalid Jetlink catalog")
   extra = {}
   prefixes = {sha[:16] for sha in (*MODELS, BEHAVIOR_SOURCE, PARALLAX_SHA)}
-  names = {row[0].casefold() for row in MODELS.values()}
+  names = {row[0].casefold() for row in (*MODELS.values(), PARALLAX_ENTRY)}
   seen = set()
   for row in rows:
     if not isinstance(row, dict):

@@ -6,6 +6,7 @@ from openpilot.common.constants import CV
 
 from opendbc.car import structs
 GearShifter = structs.CarState.GearShifter
+from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
 
 
 # WARNING: this value was determined based on the model's training distribution,
@@ -192,6 +193,9 @@ class VCruiseCarrot:
 
     self._paddle_decel_active = False
     self.carrot_cruise_active = False
+    self._parallax_mode = 0
+    self.parallax_auto = ParallaxAuto()
+    self.parallax_curves = False
 
     #self.events = []
     self.xState = 0
@@ -266,6 +270,14 @@ class VCruiseCarrot:
       self._cruise_button_mode = self.params.get_int("CruiseButtonMode")
       self._cancel_button_mode = self.params.get_int("CancelButtonMode")
       self._lfa_button_mode = self.params.get_int("LfaButtonMode")
+      mode = self.params.get_int("ParallaxMode")
+      if mode != self._parallax_mode and 3 in (mode, self._parallax_mode):
+        self.parallax_auto = ParallaxAuto()
+        self.carrot_cruise_active = False
+      self._parallax_mode = mode
+      if mode == 3 and self._lfa_button_mode != 2 and not self.parallax_auto.paused:
+        self.parallax_auto = ParallaxAuto()
+      self.parallax_curves = mode == 3 and self.params.get_int("TurnSpeedControlMode") in (1, 2)
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       self.autoRoadSpeedLimitOffset = self.params.get_int("AutoRoadSpeedLimitOffset")
       self.autoNaviSpeedSafetyFactor = self.params.get_float("AutoNaviSpeedSafetyFactor") * 0.01
@@ -494,13 +506,19 @@ class VCruiseCarrot:
         self._add_log(f"Cruise Cancel state RESET {button_type}")
         self._cruise_cancel_state = False
 
+    keep_carrot = self.carrot_cruise_active and CC.enabled and self._parallax_mode in (1, 2)
     if not long_pressed:
       if button_type == ButtonType.accelCruise:
         self._lat_enabled = True
         self._pause_auto_speed_up = False
         if self._soft_hold_active > 0:
           self._soft_hold_active = 0
-        elif self._cruise_ready or not CC.enabled or CS.cruiseState.standstill or self.carrot_cruise_active:
+        elif self.carrot_cruise_active and (not keep_carrot or self._cruise_ready or CS.cruiseState.standstill):
+          if False: #self._cruise_button_mode in [2, 3]:
+            road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit
+            if road_limit_kph > 1.0:
+              v_cruise_kph = max(v_cruise_kph, road_limit_kph)
+        elif self._cruise_ready or not CC.enabled or CS.cruiseState.standstill:
           if False: #self._cruise_button_mode in [2, 3]:
             road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit
             if road_limit_kph > 1.0:
@@ -512,7 +530,7 @@ class VCruiseCarrot:
           v_cruise_kph = button_kph
         else:
           v_cruise_kph = self._v_cruise_desired(CS, v_cruise_kph)
-        self.carrot_cruise_active = False
+        self.carrot_cruise_active = keep_carrot
 
       elif button_type == ButtonType.decelCruise:
         self._lat_enabled = True
@@ -526,6 +544,8 @@ class VCruiseCarrot:
           pass
         elif not CC.enabled:
           v_cruise_kph = max(self.v_ego_kph_set, self._cruise_speed_min)
+        elif keep_carrot or self._parallax_mode == 3:
+          v_cruise_kph = button_kph
         elif self.v_ego_kph_set > v_cruise_kph + 2 and self._cruise_button_mode in [2, 3]:
           v_cruise_kph = max(self.v_ego_kph_set, self._cruise_speed_min)
         elif self._cruise_button_mode in [0, 1]:
@@ -553,7 +573,12 @@ class VCruiseCarrot:
           self._lat_enabled = not self._lat_enabled
           self._add_log("Lateral " + "enabled" if self._lat_enabled else "disabled")
         elif self._lfa_button_mode == 2:
-          self.carrot_cruise_active = True
+          if self._parallax_mode == 3:
+            self.parallax_auto.toggle_pause()
+          elif self._parallax_mode in (1, 2):
+            self.carrot_cruise_active = not self.carrot_cruise_active
+          else:
+            self.carrot_cruise_active = True
         else:
           if False: #CC.enabled and self._paddle_decel_active:  # 수정필요...
             self._paddle_decel_active = False
@@ -599,6 +624,8 @@ class VCruiseCarrot:
       if not CC.enabled:
         self._cruise_control(1, -1, "Cruise on (paddle decel)")
 
+    if self._parallax_mode == 3:
+      self.carrot_cruise_active = False
     v_cruise_kph = self._update_cruise_state(CS, CC, v_cruise_kph)
     return v_cruise_kph
 

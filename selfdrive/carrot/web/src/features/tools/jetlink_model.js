@@ -184,15 +184,17 @@ function render(status = lastStatus) {
     }
   }
 
+  const baseModel = lib.orin_base_model || lib.orin_model;
+  const nextBaseModel = lib.orin_next_base_model || lib.orin_next_model;
   if (modelWrap) modelWrap.hidden = !enabled;
   if (enabled && select) {
-    if (pendingModelSha === lib.orin_model) pendingModelSha = null;
-    populateGroups(select, lib.orin_groups, lib.orin_model);
+    if (pendingModelSha === baseModel || pendingModelSha === lib.orin_model) pendingModelSha = null;
+    populateGroups(select, lib.orin_groups, baseModel);
     select.disabled = busy || !canSchedule;
   }
   if (applyBtn) {
     const chosen = select?.value;
-    const changed = Boolean(chosen && chosen !== lib.orin_model && chosen !== lib.orin_next_model);
+    const changed = Boolean(chosen && chosen !== baseModel && chosen !== nextBaseModel);
     applyBtn.disabled = busy || !enabled || !canSchedule || !changed;
     applyBtn.textContent = busy ? "적용 중…" : (editable ? "적용" : "다음 주행 예약");
   }

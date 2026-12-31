@@ -5,8 +5,10 @@ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.common.params import Params
+from openpilot.selfdrive.controls.lib.carrot_cruise import brake_trim, decel_only, longitudinal_targets
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+MAX_PLAN_AGE = 0.15
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
 
@@ -59,6 +61,7 @@ class LongControl:
                              (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              k_f=CP.longitudinalTuning.kf, rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self.parallax_trim = 0.
 
 
     self.params = Params()
@@ -72,14 +75,15 @@ class LongControl:
 
   def reset(self):
     self.pid.reset()
+    self.parallax_trim = 0.
 
-  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState):
+  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState, *, parallax=None):
 
     soft_hold_active = CS.softHoldActive > 0
     a_target_ff = long_plan.aTarget
     v_target_now = long_plan.vTargetNow
     j_target_now = long_plan.jTargetNow
-    should_stop = long_plan.shouldStop
+    a_target_ff, v_target_now, should_stop = longitudinal_targets(parallax, CS.vEgo, a_target_ff, v_target_now, long_plan.shouldStop)
 
     self.readParamCount += 1
     if self.readParamCount >= 100:
@@ -132,5 +136,8 @@ class LongControl:
       output_accel = self.pid.update(error, speed=CS.vEgo,
                                      feedforward=a_target_ff)
 
-    self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
+    self.parallax_trim = (brake_trim(parallax, self.parallax_trim, output_accel, DT_CTRL)
+                          if active and self.long_control_state == LongCtrlState.pid and not should_stop and
+                          0. <= t_since_plan <= MAX_PLAN_AGE and decel_only(parallax) else 0.)
+    self.last_output_accel = np.clip(output_accel - self.parallax_trim, accel_limits[0], accel_limits[1])
     return self.last_output_accel, a_target_ff, j_target_now

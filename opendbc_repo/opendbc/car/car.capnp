@@ -262,6 +262,8 @@ struct CarState {
   trailerConnected @81 :Bool; # trailer connection state after disconnect debounce
   naviCameraDistance @82 :Float32; # display only: m to the camera the stock navigation (Hyundai/Kia CAN-FD 0x4BE) warns of, 0 unknown
   naviCameraWarning @83 :Bool; # display only: the stock navigation warns of a speed camera now, whatever the accelerator
+  cruiseCancelState @84 :Bool;
+  parallaxAutoState @85 :Int16;
 
   struct Tpms {
     fl @0 :Float32;
@@ -421,6 +423,7 @@ struct CarControl {
 
     jerk @9: Float32;  # m/s^3
     aTarget @10: Float32;  # m/s^2
+    parallaxActive @11 :Bool;
 
     enum LongControlState @0xe40f3a917d908282{
       off @0;

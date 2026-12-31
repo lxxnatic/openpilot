@@ -520,6 +520,45 @@ class LxxnaticHud:
         rl.draw_rectangle_rounded(rl.Rectangle(bx - 1.0, sy - 1.0, bw + 2.0, bh + 2.0), roundness, 6, backing)
       rl.draw_rectangle_rounded(rl.Rectangle(bx, sy, bw, bh), roundness, 6, COLOR_ACCENT if i < level else unfilled)
 
+  def _resolve_parallax_badge(self) -> tuple[str, rl.Color] | None:
+    sm = ui_state.sm
+    if not _is_fresh(sm, "carState"):
+      return None
+    cs = sm["carState"]
+    try:
+      auto_state = int(getattr(cs, "parallaxAutoState", 0) or 0)
+    except Exception:
+      auto_state = 0
+    if auto_state in (1, 3, 4, 5):
+      return "PX", rl.Color(74, 222, 128, 255)
+    if auto_state == 6:
+      return "PX", rl.Color(156, 168, 184, 225)
+    try:
+      carrot_cruise = int(getattr(cs, "carrotCruise", 0) or 0) > 0
+    except Exception:
+      carrot_cruise = False
+    if not carrot_cruise:
+      return None
+    try:
+      px_mode = ui_state.params.get_int("ParallaxMode")
+    except Exception:
+      px_mode = 0
+    if px_mode not in (1, 2):
+      return None
+    active = False
+    try:
+      if _is_fresh(sm, "carControl"):
+        active = bool(getattr(sm["carControl"].actuators, "parallaxActive", False))
+    except Exception:
+      pass
+    if not active:
+      try:
+        if _is_fresh(sm, "modelV2"):
+          active = int(getattr(sm["modelV2"].action, "parallaxMode", 0) or 0) in (1, 2)
+      except Exception:
+        pass
+    return ("PX", rl.Color(74, 222, 128, 255)) if active else ("PX", rl.Color(156, 168, 184, 225))
+
   def _draw_mode_and_nav(self, rect: rl.Rectangle, lay: LxxnaticLayoutSpec, set_right: float) -> None:
     sm = ui_state.sm
     mode_val = 0
@@ -534,6 +573,7 @@ class LxxnaticHud:
     except Exception:
       active_carrot = 0
     show_nav = active_carrot >= 2
+    px_badge = self._resolve_parallax_badge()
     sub_stroke = max(0.0, lay.stroke_width * 0.85)
 
     if lay.mode_inline_nav:
@@ -548,17 +588,32 @@ class LxxnaticHud:
         nw, _ = self._fonts.measure("NAV", lay.nav_size, "semibold", 0.04)
         self._fonts.draw_centered("NAV", cursor_x + nw * 0.5, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04,
                                   stroke=sub_stroke)
+        cursor_x += nw + 12.0
+      if px_badge is not None:
+        px_text, px_color = px_badge
+        pw, _ = self._fonts.measure(px_text, lay.nav_size, "semibold", 0.04)
+        self._fonts.draw_centered(px_text, cursor_x + pw * 0.5, rect.y + lay.nav_y, lay.nav_size, px_color, "semibold", 0.04,
+                                  stroke=sub_stroke)
     else:
       mw = self._fonts.measure(entry[0], lay.mode_size, "semibold", 0.04)[0] if entry is not None else 0.0
       nw = self._fonts.measure("NAV", lay.nav_size, "semibold", 0.04)[0] if show_nav else 0.0
+      pw = self._fonts.measure(px_badge[0], lay.nav_size, "semibold", 0.04)[0] if px_badge is not None else 0.0
+      row_gap = 10.0 if (show_nav and px_badge is not None) else 0.0
+      row_w = nw + row_gap + pw
       col_left = max(rect.x + 112.0, set_right + 12.0)
-      col_w = max(mw, nw)
+      col_w = max(mw, row_w)
       col_cx = max(rect.x + lay.mode_x, col_left + col_w * 0.5)
       if entry is not None:
         mode_text, mode_color = entry
         self._fonts.draw_centered(mode_text, col_cx, rect.y + lay.mode_y, lay.mode_size, mode_color, "semibold", 0.04, stroke=sub_stroke)
-      if show_nav:
-        self._fonts.draw_centered("NAV", col_cx, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04, stroke=sub_stroke)
+      if show_nav or px_badge is not None:
+        rx = col_cx - row_w * 0.5
+        if show_nav:
+          self._fonts.draw_centered("NAV", rx + nw * 0.5, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04, stroke=sub_stroke)
+          rx += nw + row_gap
+        if px_badge is not None:
+          px_text, px_color = px_badge
+          self._fonts.draw_centered(px_text, rx + pw * 0.5, rect.y + lay.nav_y, lay.nav_size, px_color, "semibold", 0.04, stroke=sub_stroke)
 
   def _resolve_hold_badge(self, hud) -> tuple[str, rl.Color] | None:
     sm = ui_state.sm

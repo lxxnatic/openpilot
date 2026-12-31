@@ -127,14 +127,27 @@ def jetson_library() -> dict[str, Any]:
       from jetlink.spec import NAV_SHAS
       from openpilot import jetlink_park
       from openpilot.jetlink_adapter import PROGRESS_KEY, USB_KEY, adapter
-      from openpilot.jetlink_models import (available_models, effective_sha, model_groups,
-                                            requested_sha, selected_sha)
+      from openpilot.jetlink_models import (PARALLAX_ENTRY, PARALLAX_SHA, SPRINGBOCK, available_models, base_sha,
+                                            effective_sha, model_groups, parallax_requested, requested_sha, selected_sha)
       from openpilot.jetlink_update import server_status
       params = Params()
       active, requested = selected_sha(params), requested_sha(params)
+      parallax_on = parallax_requested(params)
       effective_requested = effective_sha(params, requested) if requested is not None else None
-      next_model = effective_requested if effective_requested is not None and effective_requested != active else None
-      orin_models = [[sha, row[0], sha] for sha, row in available_models().items()]
+      if effective_requested is not None:
+        next_model = effective_requested if effective_requested != active else None
+      elif active == SPRINGBOCK and parallax_on:
+        next_model = PARALLAX_SHA
+      elif active == PARALLAX_SHA and not parallax_on:
+        next_model = SPRINGBOCK
+      else:
+        next_model = None
+      orin_models = []
+      include_parallax = active == PARALLAX_SHA or next_model == PARALLAX_SHA or (active == SPRINGBOCK and parallax_on)
+      for sha, row in available_models().items():
+        orin_models.append([sha, row[0], sha])
+        if include_parallax and sha == SPRINGBOCK:
+          orin_models.append([PARALLAX_SHA, PARALLAX_ENTRY[0], PARALLAX_SHA])
       orin_groups = [
         {"group": group_name, "models": [{"sha": sha, "name": row[0], "size": row[1], "nav": sha in NAV_SHAS}
                                          for sha, row in rows.items()]}
@@ -155,6 +168,8 @@ def jetson_library() -> dict[str, Any]:
       result.update(
         orin_model=active,
         orin_next_model=next_model,
+        orin_base_model=base_sha(active),
+        orin_next_base_model=base_sha(next_model) if next_model else None,
         orin_models=orin_models,
         orin_groups=orin_groups,
         orin_noo=sorted(NAV_SHAS),

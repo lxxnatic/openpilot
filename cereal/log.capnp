@@ -849,6 +849,7 @@ struct ControlsState @0x97ff69c53601abf1 {
 
   activeLaneLine @67 : Bool;
   clampSteerActive @68 :Bool;  # carrot: the laneless min-distance clamp correction is meaningfully on (selfdrived dings)
+  parallaxSteeringActive @69 :Bool;
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -1036,6 +1037,7 @@ struct ModelDataV2 {
 
   # e2e lateral planner
   action @26: Action;
+  parallaxHead @27 :Text;
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
@@ -1125,6 +1127,11 @@ struct ModelDataV2 {
     desiredAcceleration @1 :Float32;
     shouldStop @2 :Bool;
     desiredVelocity @3 :Float32;
+    parallaxMode @4 :UInt8;
+    parallaxAcceleration @5 :Float32;
+    parallaxCurvature @6 :Float32;
+    parallaxShouldStop @7 :Bool;
+    parallaxSection @8 :Int16;
   }
 
   deprecated :group {
