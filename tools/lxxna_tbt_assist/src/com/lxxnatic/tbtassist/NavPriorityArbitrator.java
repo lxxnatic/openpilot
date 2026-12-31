@@ -98,7 +98,10 @@ public final class NavPriorityArbitrator {
         int remDist = primary.remainingDistanceM > 0 ? primary.remainingDistanceM : fallback.remainingDistanceM;
         int remTime = primary.remainingTimeS > 0 ? primary.remainingTimeS : fallback.remainingTimeS;
         String road = !primary.roadName.isEmpty() ? primary.roadName : fallback.roadName;
-        String label = !primary.maneuverLabel.isEmpty() ? primary.maneuverLabel : fallback.maneuverLabel;
+        boolean canBorrowLabel = primary.turnType < 0 || fallback.turnType == primary.turnType;
+        String label = !primary.maneuverLabel.isEmpty()
+                ? primary.maneuverLabel
+                : (canBorrowLabel ? fallback.maneuverLabel : "");
         int turn = primary.turnType >= 0 ? primary.turnType : fallback.turnType;
         int dist = primary.turnDistanceM > 0 ? primary.turnDistanceM : fallback.turnDistanceM;
         if (nextTurn == primary.nextTurnType && nextDist == primary.nextTurnDistanceM

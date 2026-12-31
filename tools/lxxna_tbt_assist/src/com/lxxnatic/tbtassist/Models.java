@@ -68,6 +68,10 @@ public final class Models {
         public final int windowWidthPx;
         public final int windowHeightPx;
         public final int screenHeightPx;
+        public final int screenLeft;
+        public final int screenTop;
+        public final int screenRight;
+        public final int screenBottom;
 
         public ViewNodeHint(String viewId, String text, String contentDescription,
                             boolean isImage, int topPx, int screenHeightPx) {
@@ -77,6 +81,15 @@ public final class Models {
         public ViewNodeHint(String viewId, String text, String contentDescription,
                             boolean isImage, int leftPx, int topPx,
                             int windowWidthPx, int windowHeightPx, int screenHeightPx) {
+            this(viewId, text, contentDescription, isImage, leftPx, topPx,
+                    windowWidthPx, windowHeightPx, screenHeightPx,
+                    leftPx, topPx, leftPx, topPx);
+        }
+
+        public ViewNodeHint(String viewId, String text, String contentDescription,
+                            boolean isImage, int leftPx, int topPx,
+                            int windowWidthPx, int windowHeightPx, int screenHeightPx,
+                            int screenLeft, int screenTop, int screenRight, int screenBottom) {
             this.viewId = viewId == null ? "" : viewId;
             this.text = text == null ? "" : text;
             this.contentDescription = contentDescription == null ? "" : contentDescription;
@@ -86,6 +99,18 @@ public final class Models {
             this.windowWidthPx = windowWidthPx;
             this.windowHeightPx = windowHeightPx;
             this.screenHeightPx = screenHeightPx;
+            this.screenLeft = screenLeft;
+            this.screenTop = screenTop;
+            this.screenRight = screenRight;
+            this.screenBottom = screenBottom;
+        }
+
+        public int screenWidth() {
+            return Math.max(0, screenRight - screenLeft);
+        }
+
+        public int screenHeight() {
+            return Math.max(0, screenBottom - screenTop);
         }
     }
 

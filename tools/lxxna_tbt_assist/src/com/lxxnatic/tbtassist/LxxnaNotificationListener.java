@@ -192,9 +192,6 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         extractRemoteViews(sbn.getPackageName(), notification.contentView, hints);
         extractRemoteViews(sbn.getPackageName(), notification.bigContentView, hints);
         extractRemoteViews(sbn.getPackageName(), notification.headsUpContentView, hints);
-        if (notification.contentView == null && hints.isEmpty()) {
-            recoverRemoteViews(sbn.getPackageName(), notification, hints);
-        }
 
         NavTextParser.ParseResult res = NavTextParser.parseNotificationWithDiag(
                 app, rawTexts, hints, System.currentTimeMillis(), Calendar.getInstance());
@@ -258,21 +255,6 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             walkView(root, out);
         } catch (Throwable ignored) {
             // OEM ROMs or custom RemoteViews may restrict cross-package inflation.
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void recoverRemoteViews(String pkg, Notification notification, List<ViewNodeHint> out) {
-        if (pkg == null || notification == null || Build.VERSION.SDK_INT < 24) {
-            return;
-        }
-        try {
-            Context pkgCtx = createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY);
-            Notification.Builder builder = Notification.Builder.recoverBuilder(pkgCtx, notification);
-            extractRemoteViews(pkg, builder.createContentView(), out);
-            extractRemoteViews(pkg, builder.createBigContentView(), out);
-        } catch (Throwable ignored) {
-            // Best-effort only; many OEMs block cross-package notification recovery.
         }
     }
 

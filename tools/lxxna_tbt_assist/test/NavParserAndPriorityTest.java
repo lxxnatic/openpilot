@@ -5,6 +5,8 @@ import com.lxxnatic.tbtassist.Models.TbtSnapshot;
 import com.lxxnatic.tbtassist.Models.ViewNodeHint;
 import com.lxxnatic.tbtassist.NavPriorityArbitrator;
 import com.lxxnatic.tbtassist.NavTextParser;
+import com.lxxnatic.tbtassist.NavTextParser.ParseResult;
+import com.lxxnatic.tbtassist.TurnIconClassifier;
 
 import java.util.Arrays;
 import java.util.Calendar;
@@ -248,7 +250,209 @@ public class NavParserAndPriorityTest {
         eq(NavTextParser.detectTurnType("12시 방향"), 51, "12 o'clock straight");
         eq(NavTextParser.detectTurnType("오후 2시 도착"), 201, "arrival text not misread as 2 o'clock");
 
+        // 16. Replay exact user Naver Map 478x317 overlay log (unlabeled arrows, two turns).
+        List<ViewNodeHint> naverOverlay = Arrays.asList(
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_distance", "49", "", false, 186, 24, 478, 317, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_distance_unit", "m", "", false, 310, 64, 478, 317, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_distance", "194", "", false, 187, 185, 478, 317, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_distance_unit", "m", "", false, 306, 210, 478, 317, 2400)
+        );
+        ParseResult overlayRes = NavTextParser.parseAccessibilityWithDiag(NavApp.NAVER_MAP, naverOverlay, nowMs, nowCal);
+        check(overlayRes.snapshot != null, "naver overlay replay should parse");
+        eq(overlayRes.snapshot.turnDistanceM, 49, "naver overlay primary 49m");
+        eq(overlayRes.snapshot.nextTurnDistanceM, 194, "naver overlay next 194m");
+        eq(overlayRes.turnTypeExplicit, false, "naver overlay arrow is unlabeled");
+        eq(overlayRes.snapshot.turnType, 51, "naver overlay fallback straight before visual icon");
+        eq(overlayRes.snapshot.maneuverLabel, "", "naver overlay fallback blank label");
+
+        // 17. Reversed Z-order full-screen Naver Map: 194m before 49m, "주유소" button vs "죽전길", bottom ETA.
+        List<ViewNodeHint> reversedFull = Arrays.asList(
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_next_distance", "194m", "", false, 186, 260, 1080, 2400, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/btn_poi_gas", "주유소", "", false, 850, 50, 1080, 2400, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_distance", "49m", "", false, 186, 80, 1080, 2400, 2400),
+                new ViewNodeHint("com.nhn.android.nmap:id/tv_road", "죽전길", "", false, 186, 155, 1080, 2400, 2400),
+                new ViewNodeHint("", "5.7 km", "", false, 100, 2150, 1080, 2400, 2400),
+                new ViewNodeHint("", "오후 7:15", "", false, 300, 2150, 1080, 2400, 2400)
+        );
+        TbtSnapshot fullSnap = NavTextParser.parseAccessibility(NavApp.NAVER_MAP, reversedFull, nowMs, nowCal);
+        check(fullSnap != null, "reversed Z-order naver full screen should parse");
+        eq(fullSnap.turnDistanceM, 49, "topmost 49m beats earlier 194m");
+        eq(fullSnap.nextTurnDistanceM, 194, "secondary 194m preserved");
+        eq(fullSnap.roadName, "죽전길", "spatially anchored road beats 주유소");
+        eq(fullSnap.remainingDistanceM, 5700, "bottom bar 5.7 km parsed");
+        eq(fullSnap.remainingTimeS, 18900, "standalone 오후 7:15 parsed (19:15 - 14:00)");
+
+        // 18. Naver Map stock service notification with left_icon must be rejected.
+        List<ViewNodeHint> stockNotifHints = Arrays.asList(
+                new ViewNodeHint("android:id/left_icon", "", "", true, 0, 0),
+                new ViewNodeHint("android:id/right_icon", "", "", true, 0, 0)
+        );
+        TbtSnapshot stockNotif = NavTextParser.parseNotification(
+                NavApp.NAVER_MAP,
+                Arrays.asList("네이버지도", "내비게이션 - 안내 중"),
+                stockNotifHints,
+                nowMs,
+                nowCal
+        );
+        check(stockNotif == null, "generic service notification must be rejected");
+        eq(NavTextParser.detectTurnFromResourceId("android:id/left_icon"), -1, "left_icon rejected");
+        eq(NavTextParser.detectTurnFromResourceId("android:id/right_icon"), -1, "right_icon rejected");
+
+        // 19. NavPriorityArbitrator must NOT borrow mismatched maneuverLabel from fallback notification.
+        NavPriorityArbitrator labelArb = new NavPriorityArbitrator();
+        TbtSnapshot a11yPrimary = new TbtSnapshot(
+                NavApp.NAVER_MAP, NavPriorityArbitrator.SLOT_ACCESSIBILITY,
+                51, 49, "죽전길", "", -1, 194, 5700, 0, nowMs, "a11y"
+        );
+        TbtSnapshot notifFallback = new TbtSnapshot(
+                NavApp.NAVER_MAP, NavPriorityArbitrator.SLOT_NOTIFICATION,
+                7, 49, "", "왼쪽 방향", -1, 0, 0, 900, nowMs, "notif"
+        );
+        labelArb.update(a11yPrimary);
+        labelArb.update(notifFallback);
+        TbtSnapshot merged = labelArb.selectActive(NavPriority.NAVER_FIRST, nowMs);
+        check(merged != null, "merged snapshot should exist");
+        eq(merged.turnType, 51, "primary turn type preserved");
+        eq(merged.maneuverLabel, "", "mismatched fallback label must not be copied");
+        eq(merged.remainingTimeS, 900, "missing remainingTimeS still borrowed");
+
+        // Same turn type SHOULD still borrow missing label.
+        TbtSnapshot matchingNotif = new TbtSnapshot(
+                NavApp.NAVER_MAP, NavPriorityArbitrator.SLOT_NOTIFICATION,
+                51, 49, "", "직진", -1, 0, 0, 900, nowMs, "notif"
+        );
+        labelArb.update(matchingNotif);
+        eq(labelArb.selectActive(NavPriority.NAVER_FIRST, nowMs).maneuverLabel, "직진",
+                "matching turnType label borrowed");
+
+        // 20. Exact hours, standalone minutes, and Korean clock ETA parsing.
+        eq(NavTextParser.parseRemainingTimeSeconds("1시간", nowCal), 3600, "exact 1시간 = 3600s");
+        eq(NavTextParser.parseRemainingTimeSeconds("25분", nowCal), 1500, "standalone 25분 = 1500s");
+        eq(NavTextParser.parseRemainingTimeSeconds("오후 7시 15분", nowCal), 18900, "오후 7시 15분 = 18900s");
+        eq(NavTextParser.parseRemainingTimeSeconds("오후 7시 15분 도착", nowCal), 18900, "오후 7시 15분 도착 = 18900s");
+
+        // 21. TurnIconClassifier geometric checks on synthetic ARGB bitmaps.
+        eq(classifySynthetic("straight"), 51, "TurnIconClassifier straight");
+        eq(classifySynthetic("left"), 12, "TurnIconClassifier left");
+        eq(classifySynthetic("right"), 13, "TurnIconClassifier right");
+        eq(classifySynthetic("slight_left"), 7, "TurnIconClassifier slight_left");
+        eq(classifySynthetic("slight_right"), 6, "TurnIconClassifier slight_right");
+        eq(classifySynthetic("uturn"), 14, "TurnIconClassifier uturn");
+        eq(classifySynthetic("roundabout"), 131, "TurnIconClassifier roundabout");
+        eq(classifySynthetic("blank"), -1, "TurnIconClassifier blank");
+
         // Print media payload line for optional cross-language Python check.
         System.out.println("ALL_PASSED:" + passed);
+    }
+
+    private static int classifySynthetic(String kind) {
+        int w = 64;
+        int h = 64;
+        int bg = 0xFF181E28;
+        int fg = 0xFFFFFFFF;
+        int[] px = new int[w * h];
+        Arrays.fill(px, bg);
+
+        switch (kind) {
+            case "straight":
+                drawLine(px, w, h, 32, 54, 32, 16, 4.5, fg);
+                drawTriangle(px, w, h, 32, 8, 20, 24, 44, 24, fg);
+                break;
+            case "left":
+                drawLine(px, w, h, 42, 54, 42, 24, 4.5, fg);
+                drawLine(px, w, h, 42, 24, 20, 24, 4.5, fg);
+                drawTriangle(px, w, h, 10, 24, 24, 12, 24, 36, fg);
+                break;
+            case "right":
+                drawLine(px, w, h, 22, 54, 22, 24, 4.5, fg);
+                drawLine(px, w, h, 22, 24, 44, 24, 4.5, fg);
+                drawTriangle(px, w, h, 54, 24, 40, 12, 40, 36, fg);
+                break;
+            case "slight_left":
+                drawLine(px, w, h, 40, 54, 40, 34, 4.2, fg);
+                drawLine(px, w, h, 40, 34, 20, 18, 4.2, fg);
+                drawTriangle(px, w, h, 12, 12, 28, 13, 17, 27, fg);
+                break;
+            case "slight_right":
+                drawLine(px, w, h, 24, 54, 24, 34, 4.2, fg);
+                drawLine(px, w, h, 24, 34, 44, 18, 4.2, fg);
+                drawTriangle(px, w, h, 52, 12, 36, 13, 47, 27, fg);
+                break;
+            case "uturn":
+                drawLine(px, w, h, 44, 52, 44, 22, 4.0, fg);
+                drawLine(px, w, h, 18, 38, 18, 22, 4.0, fg);
+                drawArc(px, w, h, 31, 22, 13, 4.0, Math.PI, 2.0 * Math.PI, fg);
+                drawTriangle(px, w, h, 18, 48, 8, 34, 28, 34, fg);
+                break;
+            case "roundabout":
+                drawLine(px, w, h, 32, 55, 32, 42, 4.0, fg);
+                drawArc(px, w, h, 32, 30, 13, 4.0, 0.0, 2.0 * Math.PI, fg);
+                drawLine(px, w, h, 32, 17, 32, 11, 4.0, fg);
+                drawTriangle(px, w, h, 32, 5, 23, 14, 41, 14, fg);
+                break;
+            case "blank":
+            default:
+                break;
+        }
+        return TurnIconClassifier.classifyArgb(px, w, h).turnType;
+    }
+
+    private static void drawLine(int[] px, int w, int h, double x1, double y1, double x2, double y2,
+                                 double r, int color) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        double len2 = dx * dx + dy * dy;
+        double r2 = r * r;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                double t = len2 > 0 ? ((x - x1) * dx + (y - y1) * dy) / len2 : 0.0;
+                if (t < 0.0) {
+                    t = 0.0;
+                } else if (t > 1.0) {
+                    t = 1.0;
+                }
+                double cx = x1 + t * dx;
+                double cy = y1 + t * dy;
+                double dist2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                if (dist2 <= r2) {
+                    px[y * w + x] = color;
+                }
+            }
+        }
+    }
+
+    private static void drawArc(int[] px, int w, int h, double cx, double cy, double rad, double strokeR,
+                                double startRad, double endRad, int color) {
+        int steps = 120;
+        double px0 = cx + Math.cos(startRad) * rad;
+        double py0 = cy + Math.sin(startRad) * rad;
+        for (int i = 1; i <= steps; i++) {
+            double ang = startRad + (endRad - startRad) * (i / (double) steps);
+            double px1 = cx + Math.cos(ang) * rad;
+            double py1 = cy + Math.sin(ang) * rad;
+            drawLine(px, w, h, px0, py0, px1, py1, strokeR, color);
+            px0 = px1;
+            py0 = py1;
+        }
+    }
+
+    private static void drawTriangle(int[] px, int w, int h, double x1, double y1, double x2, double y2,
+                                     double x3, double y3, int color) {
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                double d1 = edgeSign(x, y, x1, y1, x2, y2);
+                double d2 = edgeSign(x, y, x2, y2, x3, y3);
+                double d3 = edgeSign(x, y, x3, y3, x1, y1);
+                boolean hasNeg = (d1 < 0) || (d2 < 0) || (d3 < 0);
+                boolean hasPos = (d1 > 0) || (d2 > 0) || (d3 > 0);
+                if (!(hasNeg && hasPos)) {
+                    px[y * w + x] = color;
+                }
+            }
+        }
+    }
+
+    private static double edgeSign(double px, double py, double x1, double y1, double x2, double y2) {
+        return (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2);
     }
 }

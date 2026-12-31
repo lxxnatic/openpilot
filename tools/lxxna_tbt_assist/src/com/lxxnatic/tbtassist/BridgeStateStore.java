@@ -44,7 +44,9 @@ public final class BridgeStateStore {
     private volatile long lastMediaSentMs = 0L;
     private volatile String lastPingResult = "";
     private volatile String notifDiag = "아직 수집된 내비 알림 없음";
-    private volatile String a11yDiag = "아직 수집된 접근성 화면 없음";
+    private volatile String a11yFullDiag = "";
+    private volatile String a11yOverlayDiag = "";
+    private volatile String a11yVisualDiag = "";
     private volatile String mediaDiag = "아직 감지된 미디어 없음";
     private volatile MediaSnapshot media = null;
     private volatile Bitmap mediaPreviewBitmap = null;
@@ -177,11 +179,54 @@ public final class BridgeStateStore {
     }
 
     public void setA11yDiag(String diag) {
+        setA11yFullDiag(diag);
+    }
+
+    public void setA11yFullDiag(String diag) {
         if (diag == null || diag.isEmpty()) {
             return;
         }
-        this.a11yDiag = "[" + timeFmt.format(new Date()) + "] " + diag;
+        this.a11yFullDiag = "[" + timeFmt.format(new Date()) + "] " + diag;
         notifyChanged(false);
+    }
+
+    public void setA11yOverlayDiag(String diag) {
+        if (diag == null || diag.isEmpty()) {
+            return;
+        }
+        this.a11yOverlayDiag = "[" + timeFmt.format(new Date()) + "] " + diag;
+        notifyChanged(false);
+    }
+
+    public void setA11yVisualDiag(String diag) {
+        if (diag == null || diag.isEmpty()) {
+            return;
+        }
+        this.a11yVisualDiag = "[" + timeFmt.format(new Date()) + "] " + diag;
+        notifyChanged(false);
+    }
+
+    private String formatA11yDiag() {
+        if (a11yFullDiag.isEmpty() && a11yOverlayDiag.isEmpty() && a11yVisualDiag.isEmpty()) {
+            return "아직 수집된 접근성 화면 없음";
+        }
+        StringBuilder sb = new StringBuilder(512);
+        if (!a11yFullDiag.isEmpty()) {
+            sb.append("(전체화면)\n").append(a11yFullDiag);
+        }
+        if (!a11yOverlayDiag.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append("(오버레이)\n").append(a11yOverlayDiag);
+        }
+        if (!a11yVisualDiag.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append("(아이콘인식) ").append(a11yVisualDiag);
+        }
+        return sb.toString();
     }
 
     public void setMediaDiag(String diag) {
@@ -231,7 +276,7 @@ public final class BridgeStateStore {
                 lastMediaSentMs,
                 lastPingResult,
                 notifDiag,
-                a11yDiag,
+                formatA11yDiag(),
                 mediaDiag,
                 logCopy
         );
@@ -240,7 +285,7 @@ public final class BridgeStateStore {
     public String buildDiagnosticsReport(AppConfig config, long nowMs) {
         BridgeStatus st = snapshot(config, nowMs);
         StringBuilder sb = new StringBuilder(2048);
-        sb.append("=== LXXNA TBT Assist v1.0.1 진단 ===\n");
+        sb.append("=== LXXNA TBT Assist v1.0.2 진단 ===\n");
         sb.append("서비스: ").append(st.serviceRunning ? "실행 중" : "중지됨")
                 .append(" | IP: ").append(st.targetIp.isEmpty() ? "(없음)" : st.targetIp)
                 .append(" (").append(st.ipSource).append(")\n");

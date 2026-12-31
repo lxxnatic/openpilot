@@ -28,7 +28,9 @@ public final class NavTextParser {
     private static final Pattern SPEED_LINE_PATTERN = Pattern.compile(
             "(?i)\\d+(?:\\.\\d+)?\\s*(?:km\\s*/\\s*h|m\\s*/\\s*s|kph|mph)");
     private static final Pattern DURATION_PATTERN = Pattern.compile(
-            "(?:(\\d{1,2})\\s*시간)?\\s*(?:(\\d{1,2})\\s*분)");
+            "(?:(\\d{1,2})\\s*시간(?:\\s*(\\d{1,2})\\s*분)?|(\\d{1,2})\\s*분)");
+    private static final Pattern CLOCK_KO_PATTERN = Pattern.compile(
+            "(오전|오후)?\\s*(\\d{1,2})\\s*시\\s*(\\d{1,2})\\s*분");
     private static final Pattern CLOCK_ETA_PREFIX = Pattern.compile(
             "도착\\s*(?:예정)?\\s*(오전|오후|AM|PM)?\\s*(\\d{1,2})\\s*:\\s*(\\d{2})",
             Pattern.CASE_INSENSITIVE);
@@ -58,10 +60,22 @@ public final class NavTextParser {
     public static final class ParseResult {
         public final TbtSnapshot snapshot;
         public final String reason;
+        public final ViewNodeHint primaryDistHint;
+        public final ViewNodeHint nextDistHint;
+        public final boolean turnTypeExplicit;
 
         public ParseResult(TbtSnapshot snapshot, String reason) {
+            this(snapshot, reason, null, null, false);
+        }
+
+        public ParseResult(TbtSnapshot snapshot, String reason,
+                           ViewNodeHint primaryDistHint, ViewNodeHint nextDistHint,
+                           boolean turnTypeExplicit) {
             this.snapshot = snapshot;
             this.reason = reason == null ? "" : reason;
+            this.primaryDistHint = primaryDistHint;
+            this.nextDistHint = nextDistHint;
+            this.turnTypeExplicit = turnTypeExplicit;
         }
     }
 
@@ -85,7 +99,16 @@ public final class NavTextParser {
             "경로 옵션", "경로옵션", "검색", "주변", "음소거", "취소", "닫기", "공유",
             "즐겨찾기", "모의주행", "지도", "전체경로", "전체 경로", "메뉴", "설정",
             "티맵", "TMAP", "네이버지도", "네이버 지도", "길안내 중", "길 안내 중",
-            "경로 안내 중", "경로안내 중", "내비게이션", "주행 중", "현재 위치", "내 위치"
+            "경로 안내 중", "경로안내 중", "내비게이션", "주행 중", "현재 위치", "내 위치",
+            "내비게이션 - 안내 중", "내비게이션 안내 중", "안내 중", "안전운전", "안전운전 중",
+            "안전운전 중입니다", "경로 안내 중입니다", "실행 중",
+            "주유소", "LPG", "LPG충전소", "충전소", "전기차충전소", "전기차 충전소",
+            "주차장", "휴게소", "음식점", "카페", "편의점", "세차장", "정비소",
+            "병원", "약국", "마트", "은행", "화장실",
+            "추천경로", "무료도로", "최소시간", "큰길우선", "고속도로우선", "교통정보",
+            "경유지", "경로비교", "경로변경", "경로요약", "경로안내", "음성안내",
+            "음성검색", "블랙박스", "CCTV", "신고", "제보", "마이페이지", "최근목적지",
+            "집으로", "회사로", "더보기", "전체보기", "주변검색", "주변 시설", "주변시설"
     };
 
     public static TbtSnapshot parseNotification(NavApp app, List<String> rawTexts,
@@ -120,8 +143,7 @@ public final class NavTextParser {
                 if (h == null) {
                     continue;
                 }
-                boolean isCompactOverlay = h.windowHeightPx > 0 && h.screenHeightPx > 0
-                        && h.windowHeightPx < (int) (h.screenHeightPx * 0.55f);
+                boolean isCompactOverlay = isCompactOverlayHint(h);
                 if (isCompactOverlay) {
                     tbtHints.add(h);
                     if (looksLikeEtaHint(h)) {
@@ -140,7 +162,7 @@ public final class NavTextParser {
                     }
                 } else {
                     boolean inTbt = h.windowHeightPx <= 0 || h.topPx <= (int) (h.windowHeightPx * 0.45f);
-                    boolean inEta = h.windowHeightPx > 0 && h.topPx >= (int) (h.windowHeightPx * 0.70f);
+                    boolean inEta = h.windowHeightPx > 0 && h.topPx >= (int) (h.windowHeightPx * 0.65f);
                     if (inTbt) {
                         tbtHints.add(h);
                     }
@@ -150,17 +172,247 @@ public final class NavTextParser {
                 }
             }
         }
+
+        List<ViewNodeHint> fusedTbt = fuseSpatialSplitHints(tbtHints);
+        sortHintsReadingOrder(fusedTbt);
         List<String> tbtRaw = new ArrayList<>();
-        collectHintLines(tbtHints, tbtRaw);
+        collectHintLines(fusedTbt, tbtRaw);
         List<String> tbtLines = dedupeLines(mergeSplitTokens(tbtRaw));
 
+        List<ViewNodeHint> fusedEta = fuseSpatialSplitHints(etaHints);
+        sortHintsReadingOrder(fusedEta);
         List<String> etaRaw = new ArrayList<>();
-        collectHintLines(etaHints, etaRaw);
+        collectHintLines(fusedEta, etaRaw);
         List<String> etaLines = dedupeLines(mergeSplitTokens(etaRaw));
-        int[] eta = parseEtaZone(etaHints, etaLines, nowCal);
+        int[] eta = parseEtaZone(fusedEta, etaLines, nowCal);
 
-        return parseCore(app, NavPriorityArbitrator.SLOT_ACCESSIBILITY, tbtLines, tbtHints,
+        return parseCore(app, NavPriorityArbitrator.SLOT_ACCESSIBILITY, tbtLines, fusedTbt,
                 eta[0], eta[1], nowMs, nowCal);
+    }
+
+    private static boolean isCompactOverlayHint(ViewNodeHint h) {
+        return h.windowHeightPx > 0 && h.screenHeightPx > 0
+                && h.windowHeightPx < (int) (h.screenHeightPx * 0.55f);
+    }
+
+    private static void sortHintsReadingOrder(List<ViewNodeHint> list) {
+        list.sort((a, b) -> {
+            int cmpY = Integer.compare(a.topPx, b.topPx);
+            if (cmpY != 0) {
+                return cmpY;
+            }
+            return Integer.compare(a.leftPx, b.leftPx);
+        });
+    }
+
+    private static boolean hasHintCoords(List<ViewNodeHint> hints) {
+        for (ViewNodeHint h : hints) {
+            if (h != null && h.windowWidthPx > 0 && (h.leftPx > 0 || h.topPx > 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static List<ViewNodeHint> fuseSpatialSplitHints(List<ViewNodeHint> hints) {
+        List<ViewNodeHint> out = new ArrayList<>();
+        if (hints == null || hints.isEmpty()) {
+            return out;
+        }
+        boolean hasCoords = hasHintCoords(hints);
+        int n = hints.size();
+        boolean[] used = new boolean[n];
+
+        // Pass A: pair PURE_NUM + PURE_DIST_UNIT, PURE_SMALL_INT + PURE_DUR_UNIT, PURE_AMPM + PURE_CLOCK, clock + 도착.
+        for (int i = 0; i < n; i++) {
+            if (used[i]) {
+                continue;
+            }
+            ViewNodeHint a = hints.get(i);
+            if (a == null || a.isImage) {
+                if (a != null) {
+                    out.add(a);
+                }
+                used[i] = true;
+                continue;
+            }
+            String ta = primaryHintText(a);
+            if (ta.isEmpty()) {
+                out.add(a);
+                used[i] = true;
+                continue;
+            }
+
+            int distJ = PURE_NUM.matcher(ta).matches()
+                    ? findSpatialPartner(hints, used, i, hasCoords, PURE_DIST_UNIT)
+                    : -1;
+            int durJ = PURE_SMALL_INT.matcher(ta).matches()
+                    ? findSpatialPartner(hints, used, i, hasCoords, PURE_DUR_UNIT)
+                    : -1;
+            int bestUnitJ = -1;
+            if (distJ >= 0 && durJ >= 0) {
+                int distScore = spatialScore(a, hints.get(distJ));
+                int durScore = spatialScore(a, hints.get(durJ));
+                bestUnitJ = durScore <= distScore ? durJ : distJ;
+            } else if (durJ >= 0) {
+                bestUnitJ = durJ;
+            } else if (distJ >= 0) {
+                bestUnitJ = distJ;
+            }
+            if (bestUnitJ >= 0) {
+                ViewNodeHint b = hints.get(bestUnitJ);
+                used[i] = true;
+                used[bestUnitJ] = true;
+                out.add(mergeTwoHints(a, b, ta + primaryHintText(b)));
+                continue;
+            }
+            if (PURE_AMPM.matcher(ta).matches()) {
+                int bestJ = findSpatialPartner(hints, used, i, hasCoords, PURE_CLOCK);
+                if (bestJ >= 0) {
+                    ViewNodeHint b = hints.get(bestJ);
+                    used[i] = true;
+                    used[bestJ] = true;
+                    out.add(mergeTwoHints(a, b, ta + " " + primaryHintText(b)));
+                    continue;
+                }
+            }
+            used[i] = true;
+            out.add(a);
+        }
+
+        // Pass B: merge fused "N시간" + "M분" and clock + "도착".
+        List<ViewNodeHint> out2 = new ArrayList<>();
+        boolean[] used2 = new boolean[out.size()];
+        for (int i = 0; i < out.size(); i++) {
+            if (used2[i]) {
+                continue;
+            }
+            ViewNodeHint a = out.get(i);
+            if (a == null || a.isImage) {
+                if (a != null) {
+                    out2.add(a);
+                }
+                used2[i] = true;
+                continue;
+            }
+            String ta = primaryHintText(a);
+            if (PURE_HOURS.matcher(ta).matches()) {
+                int bestJ = findSpatialPartner(out, used2, i, hasCoords, PURE_MINS);
+                if (bestJ >= 0) {
+                    ViewNodeHint b = out.get(bestJ);
+                    used2[i] = true;
+                    used2[bestJ] = true;
+                    out2.add(mergeTwoHints(a, b, ta + " " + primaryHintText(b)));
+                    continue;
+                }
+            }
+            if (PURE_CLOCK.matcher(ta).matches() || STANDALONE_CLOCK_CLEAN.matcher(ta).matches()) {
+                int bestJ = findSpatialPartner(out, used2, i, hasCoords, PURE_ARRIVE_WORD);
+                if (bestJ >= 0) {
+                    ViewNodeHint b = out.get(bestJ);
+                    used2[i] = true;
+                    used2[bestJ] = true;
+                    out2.add(mergeTwoHints(a, b, ta + " " + primaryHintText(b)));
+                    continue;
+                }
+            }
+            used2[i] = true;
+            out2.add(a);
+        }
+        return out2;
+    }
+
+    private static int spatialScore(ViewNodeHint a, ViewNodeHint b) {
+        int dx = b.leftPx - a.leftPx;
+        int dy = Math.abs(b.topPx - a.topPx);
+        return dy * 4 + Math.max(0, dx);
+    }
+
+    private static boolean hasInterveningNumber(List<ViewNodeHint> hints, boolean[] used, int i, int j) {
+        ViewNodeHint a = hints.get(i);
+        ViewNodeHint b = hints.get(j);
+        int minX = Math.min(a.leftPx, b.leftPx);
+        int maxX = Math.max(a.leftPx, b.leftPx);
+        for (int k = 0; k < hints.size(); k++) {
+            if (k == i || k == j || used[k]) {
+                continue;
+            }
+            ViewNodeHint m = hints.get(k);
+            if (m == null || m.isImage) {
+                continue;
+            }
+            if (m.leftPx > minX && m.leftPx < maxX
+                    && Math.abs(m.topPx - a.topPx) <= 45
+                    && PURE_NUM.matcher(primaryHintText(m)).matches()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int findSpatialPartner(List<ViewNodeHint> hints, boolean[] used, int i,
+                                          boolean hasCoords, Pattern targetPattern) {
+        ViewNodeHint a = hints.get(i);
+        if (!hasCoords) {
+            if (i + 1 < hints.size() && !used[i + 1]) {
+                ViewNodeHint b = hints.get(i + 1);
+                if (b != null && !b.isImage && targetPattern.matcher(primaryHintText(b)).matches()) {
+                    return i + 1;
+                }
+            }
+            return -1;
+        }
+        boolean isUnit = (targetPattern == PURE_DIST_UNIT || targetPattern == PURE_DUR_UNIT);
+        int bestJ = -1;
+        int bestScore = Integer.MAX_VALUE;
+        for (int j = 0; j < hints.size(); j++) {
+            if (j == i || used[j]) {
+                continue;
+            }
+            ViewNodeHint b = hints.get(j);
+            if (b == null || b.isImage) {
+                continue;
+            }
+            String tb = primaryHintText(b);
+            if (!targetPattern.matcher(tb).matches()) {
+                continue;
+            }
+            int dx = b.leftPx - a.leftPx;
+            int dy = Math.abs(b.topPx - a.topPx);
+            if (dx >= -10 && dx <= 320 && dy <= 75) {
+                if (isUnit && hasInterveningNumber(hints, used, i, j)) {
+                    continue;
+                }
+                int score = spatialScore(a, b);
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestJ = j;
+                }
+            }
+        }
+        return bestJ;
+    }
+
+    private static String primaryHintText(ViewNodeHint h) {
+        if (h == null) {
+            return "";
+        }
+        if (!h.text.isEmpty()) {
+            return h.text.trim();
+        }
+        return h.contentDescription.trim();
+    }
+
+    private static ViewNodeHint mergeTwoHints(ViewNodeHint a, ViewNodeHint b, String combinedText) {
+        int sLeft = Math.min(a.screenLeft, b.screenLeft);
+        int sTop = Math.min(a.screenTop, b.screenTop);
+        int sRight = Math.max(a.screenRight, b.screenRight);
+        int sBottom = Math.max(a.screenBottom, b.screenBottom);
+        return new ViewNodeHint(
+                a.viewId, combinedText, "", false,
+                a.leftPx, a.topPx, a.windowWidthPx, a.windowHeightPx, a.screenHeightPx,
+                sLeft, sTop, sRight, sBottom
+        );
     }
 
     private static boolean looksLikeEtaHint(ViewNodeHint h) {
@@ -169,7 +421,15 @@ public final class NavTextParser {
         return combined.contains("도착") || combined.contains("남음") || combined.contains("남은")
                 || combined.contains("분") || combined.contains("시간")
                 || idLow.contains("eta") || idLow.contains("remain") || idLow.contains("total")
-                || idLow.contains("time") || idLow.contains("goal") || idLow.contains("arrive");
+                || idLow.contains("time") || idLow.contains("goal") || idLow.contains("arrive")
+                || idLow.contains("arrival") || idLow.contains("dest");
+    }
+
+    private static boolean isUiWidgetId(String idLow) {
+        return idLow.contains("btn") || idLow.contains("button") || idLow.contains("chip")
+                || idLow.contains("poi") || idLow.contains("category") || idLow.contains("search")
+                || idLow.contains("tab") || idLow.contains("menu") || idLow.contains("speed")
+                || idLow.contains("camera") || idLow.contains("sdi");
     }
 
     private static void collectHintLines(List<ViewNodeHint> hints, List<String> out) {
@@ -269,26 +529,13 @@ public final class NavTextParser {
     private static int[] parseEtaZone(List<ViewNodeHint> etaHints, List<String> etaLines, Calendar nowCal) {
         int remDistM = 0;
         int remTimeS = 0;
-        boolean hasEtaId = false;
-        if (etaHints != null) {
-            for (ViewNodeHint h : etaHints) {
-                if (h == null) {
-                    continue;
-                }
-                String idLow = h.viewId.toLowerCase(Locale.ROOT);
-                if (idLow.contains("eta") || idLow.contains("remain") || idLow.contains("arrive")
-                        || idLow.contains("total") || idLow.contains("time") || idLow.contains("goal")) {
-                    hasEtaId = true;
-                }
-            }
-        }
         for (String line : etaLines) {
             if (isNoiseLine(line) || SPEED_LINE_PATTERN.matcher(line).find()) {
                 continue;
             }
             if (remTimeS == 0) {
                 int rt = parseRemainingTimeSeconds(line, nowCal);
-                if (rt == 0 && hasEtaId) {
+                if (rt == 0) {
                     Matcher cm = CLOCK_ONLY_TIME.matcher(line);
                     if (cm.find()) {
                         rt = clockEtaToSeconds(cm.group(1), cm.group(2), cm.group(3), nowCal);
@@ -331,6 +578,7 @@ public final class NavTextParser {
             return new ParseResult(null, "no_app");
         }
 
+        boolean isA11y = NavPriorityArbitrator.SLOT_ACCESSIBILITY.equals(captureMethod);
         int turnType = -1;
         int turnDistM = 0;
         String roadName = "";
@@ -340,8 +588,12 @@ public final class NavTextParser {
         int remDistM = 0;
         int remTimeS = 0;
         boolean hasStrongPrimary = false;
+        boolean turnFromTextOrCode = false;
+        boolean turnTypeExplicit = false;
+        ViewNodeHint primaryDistHint = null;
+        ViewNodeHint nextDistHint = null;
 
-        // Pass 1: inspect explicit view-ID and image contentDescription hints.
+        // Pass 1: inspect explicit view-ID, image contentDescription, and ordered accessibility distances.
         if (hints != null) {
             for (ViewNodeHint h : hints) {
                 if (h == null) {
@@ -351,12 +603,19 @@ public final class NavTextParser {
                 boolean isNext = idLow.contains("next") || idLow.contains("second") || idLow.contains("sub_tbt")
                         || idLow.contains("subtbt") || idLow.contains("after");
                 boolean isRemain = idLow.contains("remain") || idLow.contains("total") || idLow.contains("goal")
-                        || idLow.contains("eta") || idLow.contains("arrive");
-                boolean isRoadId = idLow.contains("road") || idLow.contains("street") || idLow.contains("main_text")
-                        || idLow.contains("tbt_text") || idLow.contains("point_name") || idLow.contains("direction_text");
-                boolean isDistId = idLow.contains("dist");
+                        || idLow.contains("eta") || idLow.contains("arrive") || idLow.contains("arrival")
+                        || idLow.contains("dest");
+                boolean isWidget = isUiWidgetId(idLow);
+                boolean isRoadId = !isWidget && !isRemain && !isNext
+                        && !idLow.contains("dist") && !idLow.contains("unit") && !idLow.contains("time")
+                        && (idLow.contains("road") || idLow.contains("street") || idLow.contains("main_text")
+                        || idLow.contains("tbt_text") || idLow.contains("point_name") || idLow.contains("direction")
+                        || idLow.contains("turn_name") || idLow.contains("guide") || idLow.contains("tv_name")
+                        || idLow.contains("tv_road") || idLow.contains("tv_sub") || idLow.contains("tv_desc")
+                        || idLow.contains("first_tbt"));
+                boolean isDistId = !isWidget && !isRemain && idLow.contains("dist");
 
-                String hintText = !h.text.isEmpty() ? h.text : h.contentDescription;
+                String hintText = primaryHintText(h);
                 if (h.isImage || idLow.contains("icon") || idLow.contains("arrow") || idLow.contains("tbt")) {
                     int code = detectTurnFromResourceId(h.viewId);
                     if (code < 0 && !h.contentDescription.isEmpty()) {
@@ -369,6 +628,8 @@ public final class NavTextParser {
                             }
                         } else if (turnType < 0) {
                             turnType = code;
+                            turnFromTextOrCode = true;
+                            turnTypeExplicit = true;
                         }
                     }
                 }
@@ -379,6 +640,7 @@ public final class NavTextParser {
                         int nt = detectTurnType(hintText);
                         if (nd > 0 && nextDistM == 0) {
                             nextDistM = nd;
+                            nextDistHint = h;
                         }
                         if (nt >= 0 && nextTurnType < 0) {
                             nextTurnType = nt;
@@ -392,15 +654,38 @@ public final class NavTextParser {
                         if (rt > 0 && remTimeS == 0) {
                             remTimeS = rt;
                         }
-                    } else {
-                        if (isDistId) {
+                    } else if (!isWidget) {
+                        if (isA11y) {
+                            if (!isNoiseLine(hintText) && !SPEED_LINE_PATTERN.matcher(hintText).find()
+                                    && (isDistId || !isSummaryEtaLine(hintText))) {
+                                int d = parseFirstDistanceMeters(hintText);
+                                if (d > 0) {
+                                    if (turnDistM == 0) {
+                                        turnDistM = d;
+                                        primaryDistHint = h;
+                                        hasStrongPrimary = true;
+                                    } else if (nextDistM == 0 && h != primaryDistHint) {
+                                        boolean belowPrimary = primaryDistHint != null
+                                                && h.topPx >= primaryDistHint.topPx + 30
+                                                && (isCompactOverlayHint(h)
+                                                || Math.abs(h.leftPx - primaryDistHint.leftPx) <= 180);
+                                        if ((isDistId && (belowPrimary || d != turnDistM)) || belowPrimary) {
+                                            nextDistM = d;
+                                            nextDistHint = h;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (isDistId) {
                             int d = parseFirstDistanceMeters(hintText);
                             if (d > 0 && turnDistM == 0) {
                                 turnDistM = d;
+                                primaryDistHint = h;
                                 hasStrongPrimary = true;
                             }
                         }
-                        if (isRoadId) {
+                        if (isRoadId && !isNoiseLine(hintText) && !isSummaryEtaLine(hintText)
+                                && !isNextTurnLine(hintText)) {
                             String candidate = cleanRoadCandidate(hintText);
                             if (!candidate.isEmpty() && roadName.isEmpty()) {
                                 roadName = candidate;
@@ -444,6 +729,8 @@ public final class NavTextParser {
                     int leadTurn = detectTurnType(line);
                     if (leadTurn >= 0 && turnType < 0) {
                         turnType = leadTurn;
+                        turnFromTextOrCode = true;
+                        turnTypeExplicit = true;
                         String beforeSep = splitBeforeSeparator(line);
                         int leadDist = parseFirstDistanceMeters(beforeSep);
                         if (leadDist > 0 && turnDistM == 0) {
@@ -463,6 +750,8 @@ public final class NavTextParser {
             }
             if (detectedTurn >= 0 && turnType < 0) {
                 turnType = detectedTurn;
+                turnFromTextOrCode = true;
+                turnTypeExplicit = true;
                 if (detectedDist > 0) {
                     hasStrongPrimary = true;
                 }
@@ -471,10 +760,56 @@ public final class NavTextParser {
                 maneuverLabel = TbtSnapshot.turnLabelKo(detectedTurn);
             }
 
-            String cleaned = cleanRoadCandidate(line);
-            if (!cleaned.isEmpty() && !isPureManeuverText(cleaned)) {
-                roadCandidates.add(cleaned);
+            if (!isA11y) {
+                String cleaned = cleanRoadCandidate(line);
+                if (!cleaned.isEmpty() && !isPureManeuverText(cleaned)) {
+                    roadCandidates.add(cleaned);
+                }
             }
+        }
+
+        // For accessibility, rank road-name candidates spatially anchored to primaryDistHint (Tiers 2 & 3).
+        if (isA11y && roadName.isEmpty() && hints != null) {
+            String tier2 = "";
+            String tier3 = "";
+            for (ViewNodeHint h : hints) {
+                if (h == null || h.isImage || h == primaryDistHint || h == nextDistHint) {
+                    continue;
+                }
+                String idLow = h.viewId.toLowerCase(Locale.ROOT);
+                if (isUiWidgetId(idLow) || idLow.contains("remain") || idLow.contains("eta")
+                        || idLow.contains("total") || idLow.contains("arrive") || idLow.contains("arrival")
+                        || idLow.contains("dest") || idLow.contains("unit")) {
+                    continue;
+                }
+                String ht = primaryHintText(h);
+                if (ht.isEmpty() || isNoiseLine(ht) || isSummaryEtaLine(ht) || isNextTurnLine(ht)
+                        || SPEED_LINE_PATTERN.matcher(ht).find()) {
+                    continue;
+                }
+                String cleaned = cleanRoadCandidate(ht);
+                if (cleaned.isEmpty() || isPureManeuverText(cleaned)) {
+                    continue;
+                }
+                if (primaryDistHint != null) {
+                    boolean onNextRow = nextDistHint != null
+                            && Math.abs(h.topPx - nextDistHint.topPx) < 28
+                            && h.topPx > primaryDistHint.topPx + 60;
+                    boolean nearPrimary = !onNextRow
+                            && h.topPx >= primaryDistHint.topPx - 40
+                            && h.topPx <= primaryDistHint.topPx + 220
+                            && Math.abs(h.leftPx - primaryDistHint.leftPx) <= 240;
+                    if (nearPrimary && tier2.isEmpty()) {
+                        tier2 = cleaned;
+                    }
+                }
+                boolean inTopZone = isCompactOverlayHint(h) || h.windowHeightPx <= 0
+                        || h.topPx <= (int) (h.windowHeightPx * 0.30f);
+                if (inTopZone && tier3.isEmpty()) {
+                    tier3 = cleaned;
+                }
+            }
+            roadName = !tier2.isEmpty() ? tier2 : tier3;
         }
 
         if (remDistM == 0 && etaRemDistM > 0) {
@@ -484,7 +819,7 @@ public final class NavTextParser {
             remTimeS = etaRemTimeS;
         }
 
-        if (roadName.isEmpty() && !roadCandidates.isEmpty()) {
+        if (!isA11y && roadName.isEmpty() && !roadCandidates.isEmpty()) {
             roadName = roadCandidates.get(0);
         }
 
@@ -498,6 +833,10 @@ public final class NavTextParser {
             if (containsNonNavKeyword(joined) && !(turnType >= 0 && turnDistM > 0)) {
                 return new ParseResult(null, "filtered:non_nav_keyword");
             }
+            // Reject generic service notifications (e.g., "네이버지도 | 내비게이션 - 안내 중").
+            if (turnDistM == 0 && !turnFromTextOrCode && remDistM == 0 && remTimeS == 0) {
+                return new ParseResult(null, "notif_no_real_guidance");
+            }
         }
 
         if (!hasStrongPrimary && turnType < 0 && remDistM == 0 && remTimeS == 0) {
@@ -509,10 +848,10 @@ public final class NavTextParser {
 
         // Allow unlabeled turn arrows when distance or road+ETA provides a strong TBT signal.
         if (turnType < 0 && (turnDistM > 0
-                || (NavPriorityArbitrator.SLOT_ACCESSIBILITY.equals(captureMethod)
-                && !roadName.isEmpty() && (remDistM > 0 || remTimeS > 0)))) {
+                || (isA11y && !roadName.isEmpty() && (remDistM > 0 || remTimeS > 0)))) {
             turnType = 51;
             maneuverLabel = "";
+            turnTypeExplicit = false;
         }
 
         if (roadName.equals(maneuverLabel)) {
@@ -534,7 +873,7 @@ public final class NavTextParser {
                 nowMs,
                 summary
         );
-        return new ParseResult(snap, "ok");
+        return new ParseResult(snap, "ok", primaryDistHint, nextDistHint, turnTypeExplicit);
     }
 
     public static int detectTurnFromResourceId(String viewId) {
@@ -546,6 +885,11 @@ public final class NavTextParser {
         if (slash >= 0 && slash + 1 < local.length()) {
             local = local.substring(slash + 1);
         }
+        String low = local.toLowerCase(Locale.ROOT);
+        if (low.equals("left_icon") || low.equals("right_icon") || low.contains("icon_group")
+                || low.startsWith("action_") || low.startsWith("notification_") || low.contains("status_bar")) {
+            return -1;
+        }
         Matcher m = RESOURCE_TURN_CODE.matcher(local);
         if (m.find()) {
             try {
@@ -554,8 +898,14 @@ public final class NavTextParser {
                     return code;
                 }
             } catch (NumberFormatException ignored) {
-                // Fall through to keyword match.
+                // Fall through to strict keyword check.
             }
+        }
+        boolean hasNavPrefix = low.contains("tbt") || low.contains("turn") || low.contains("maneuver")
+                || low.contains("arrow") || low.contains("direction") || low.contains("guide")
+                || low.contains("guidance") || low.contains("navi");
+        if (!hasNavPrefix) {
+            return -1;
         }
         return detectTurnType(local.replace('_', ' ').replace('-', ' '));
     }
@@ -709,10 +1059,17 @@ public final class NavTextParser {
         if (text == null || text.isEmpty()) {
             return 0;
         }
+        Matcher km = CLOCK_KO_PATTERN.matcher(text);
+        if (km.find()) {
+            int kSec = clockEtaToSeconds(km.group(1), km.group(2), km.group(3), nowCal);
+            if (kSec > 0) {
+                return kSec;
+            }
+        }
         Matcher dm = DURATION_PATTERN.matcher(text);
         while (dm.find()) {
             String hStr = dm.group(1);
-            String mStr = dm.group(2);
+            String mStr = dm.group(2) != null ? dm.group(2) : dm.group(3);
             if (hStr == null && mStr == null) {
                 continue;
             }
@@ -784,8 +1141,9 @@ public final class NavTextParser {
                 || low.contains("총거리") || low.contains("남음") || low.contains("소요")
                 || (low.contains("도착") && (CLOCK_ETA_PREFIX.matcher(line).find()
                 || CLOCK_ETA_SUFFIX.matcher(line).find() || DURATION_PATTERN.matcher(line).find()
-                || CLOCK_ONLY_TIME.matcher(line).find()))
-                || DURATION_PATTERN.matcher(line).find();
+                || CLOCK_ONLY_TIME.matcher(line).find() || CLOCK_KO_PATTERN.matcher(line).find()))
+                || DURATION_PATTERN.matcher(line).find()
+                || CLOCK_KO_PATTERN.matcher(line).find();
     }
 
     private static boolean isNoiseLine(String line) {
