@@ -150,32 +150,68 @@ MARQUEE_SPEED = 56.0     # px/s
 MARQUEE_MIN_S = 6.5
 MARQUEE_HOLD = 0.14      # fraction of the loop the text rests at its start
 
-# Mode 5 (AR + Navi) top TBT card & bottom route arrival strip (panel coordinates on 1920x480)
-TBT_Y = 18.0
+# Renewed LXXNATIC TBT card, bottom next-turn card, and arrival/traffic strip (modes 3-5, panel coordinates 1920x480)
+TBT_Y = 10.0
 TBT_W = 580.0
-TBT_H = 102.0
-TBT_R = 24.0
-TBT_PAD = 24.0
-TBT_ICON = 52.0
-TBT_VALUE_SIZE = 44.0
-TBT_UNIT_SIZE = 24.0
-TBT_ROAD_SIZE = 28.0
+TBT_H = 76.0
+TBT_R = 10.0
+TBT_PAD = 20.0
+TBT_ICON = 60.0
+TBT_VALUE_SIZE = 48.0
+TBT_UNIT_SIZE = 23.0
+TBT_ROAD_SIZE = 30.0
 TBT_LABEL_SIZE = 20.0
+TBT_BORDER_W = 1.7
 TBT_BAR_H = 4.0
-NEXT_TAB_W = 148.0
-NEXT_TAB_H = 54.0
-NEXT_TAB_R = 16.0
-NEXT_TURN_ICON = 26.0
+TBT_DIVIDER_W = 1.5
+NEXT_W = 200.0
+NEXT_H = 40.0
+NEXT_GAP = 15.0
+NEXT_R = 10.0
+NEXT_FONT_SIZE = 17.0
+NEXT_LABEL_SIZE = 15.0
+NEXT_ICON_SIZE = 20.0
+NEXT_TAB_W = NEXT_W
+NEXT_TAB_H = NEXT_H
+NEXT_TAB_R = NEXT_R
+NEXT_TURN_ICON = NEXT_ICON_SIZE
+ARRIVAL_W = 500.0
+ARRIVAL_BOTTOM = 15.0
+ARRIVAL_FONT_SIZE = 25.0
+ARRIVAL_MUTED_SIZE = 21.5
+ARRIVAL_BAR_H = 6.0
+ARRIVAL_BAR_W = ARRIVAL_W - 36.0
+ARRIVAL_STRIP_H = ARRIVAL_FONT_SIZE + 18.0 + ARRIVAL_BAR_H + 6.0
 ROUTE_CX = DESIGN_W * 0.5
-ROUTE_Y = 414.0
-ROUTE_W = 468.0
-ROUTE_H = 46.0
+ROUTE_Y = PANEL_H - ARRIVAL_BOTTOM - ARRIVAL_STRIP_H
+ROUTE_W = ARRIVAL_W
+ROUTE_H = ARRIVAL_STRIP_H
 ROUTE_R = 23.0
-CARD_FILL: Color = (10, 15, 24, 214)
-CARD_FOOT_FILL: Color = (8, 12, 20, 204)
+CARD_FILL: Color = (8, 13, 22, 115)        # #080D16 @ 45%
+TBT_CARD_FILL: Color = CARD_FILL
+NEXT_CARD_FILL: Color = (8, 13, 22, 224)   # #080D16 @ 88%
+CARD_FOOT_FILL: Color = NEXT_CARD_FILL
 CARD_LINE: Color = (255, 255, 255, 36)
-NAV_ACCENT: Color = (92, 170, 255, 255)
+TBT_BORDER: Color = (255, 255, 255, 255)
+TBT_TEXT_MAIN: Color = (248, 250, 252, 255)
+TBT_TEXT_MUTED: Color = (148, 163, 184, 255)
+TBT_LABEL_COLOR: Color = (255, 255, 255, 255)
+TBT_BAR_FILL: Color = (138, 218, 255, 255)
+TBT_BAR_TRACK: Color = (138, 218, 255, 41)
+TBT_DIVIDER: Color = (255, 255, 255, 46)
+ARRIVAL_SCRIM_TOP: Color = (4, 7, 13, 0)
+ARRIVAL_SCRIM_BOT: Color = (4, 7, 13, 209)
+TRAFFIC_SMOOTH: Color = (52, 211, 153, 255)
+TRAFFIC_SLOW: Color = (251, 191, 36, 255)
+TRAFFIC_CONGESTED: Color = (248, 113, 113, 255)
+TRAFFIC_PAST_DIM: Color = (6, 9, 15, 133)
+NAV_ACCENT: Color = TBT_BAR_FILL
 NAV_FADE_S = 0.28
+
+
+def tbt_card_x(w: float = TBT_W) -> float:
+  """Keep the top TBT card centered while staying clear of the speed-camera sign and right panel."""
+  return max(662.0, min(1446.0 - w, (DESIGN_W - w) * 0.5))
 
 
 def round_half_up(value: float) -> int:
@@ -473,8 +509,10 @@ class Layout3View:
   sparks: tuple[tuple[float, float, float, float], ...] = field(default=())   # (x, y, radius, life)
   signal_side: str | None = None   # the side signalled to (a turn signal or the lane change), for the collision bar
   lane_color: Color = LANE_CHANGE  # the effect's colour: white, or trigger 2's colour during openpilot's lane change
-  guidance: RouteGuidance | None = None   # Mode 5: active (or fading-out) turn & arrival guidance
-  nav: float = 0.0                        # Mode 5: 0..1 opacity for top TBT card & bottom arrival strip
+  guidance: RouteGuidance | None = None   # Mode 3-5: active (or fading-out) turn & arrival guidance
+  nav: float = 0.0                        # Mode 3-5: 0..1 opacity for top TBT card & bottom arrival strip
+  tbt_mode: int = 1                       # ClusterHudTbt: 0 off, 1 TBT + arrival bar, 2 TBT card only
+  route_progress: float = 0.0             # 0..1 route progress for the bottom traffic arrival bar
 
 
 class Layout3Animator:
@@ -500,6 +538,8 @@ class Layout3Animator:
     self._sign_alpha = 0.0
     self._guidance: RouteGuidance | None = None
     self._nav = 0.0
+    self._route_total_m: float | None = None
+    self._route_progress = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -564,19 +604,33 @@ class Layout3Animator:
     self._sign_alpha = self._fade(self._sign_alpha, 1.0 if sign is not None else 0.0, dt, SIGN_FADE_S)
     if self._sign_alpha <= 0.0:
       self._sign = None
+    raw_tbt = getattr(state, "tbt_mode", 1)
+    try:
+      tbt_val = int(raw_tbt)
+      tbt_mode = tbt_val if tbt_val in (0, 1, 2) else 1
+    except (TypeError, ValueError):
+      tbt_mode = 1
     raw_guidance = getattr(state, "route_guidance", None)
-    nav_on = guidance_visible(raw_guidance)
+    nav_on = (tbt_mode != 0) and guidance_visible(raw_guidance)
     if nav_on:
       self._guidance = raw_guidance
+      rem = raw_guidance.remaining_distance_m
+      if rem is not None and math.isfinite(float(rem)) and float(rem) > 0.0:
+        rem_f = float(rem)
+        if self._route_total_m is None or rem_f > max(self._route_total_m * 1.15, self._route_total_m + 500.0):
+          self._route_total_m = rem_f
+        self._route_progress = max(0.0, min(1.0, 1.0 - rem_f / max(1.0, self._route_total_m)))
     self._nav = self._fade(self._nav, 1.0 if nav_on else 0.0, dt, NAV_FADE_S)
     if self._nav <= 0.0:
       self._guidance = None
+      self._route_total_m = None
+      self._route_progress = 0.0
     return Layout3View(now, self._effect_side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
                        lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
                        sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks), signal_side=self._signal,
                        lane_color=mix(LANE_CHANGE, lane_change_auto_color(state), self._auto),
-                       guidance=self._guidance, nav=self._nav)
+                       guidance=self._guidance, nav=self._nav, tbt_mode=tbt_mode, route_progress=self._route_progress)
 
   def _step_star(self, previous: float, dt: float) -> None:
     """Move the sparks and shed new ones along the stretch the head swept this frame, each already aged by the part
@@ -851,6 +905,30 @@ def format_arrival_parts(
     if value:
       dist_text = f"{value} {unit}"
   return eta_text, dist_text
+
+
+def format_arrival_tokens(
+  guidance: RouteGuidance,
+  epoch_s: float | None = None,
+  is_metric: bool = True,
+) -> tuple[str, str, str, str]:
+  """(eta_time, eta_dur, dist_val, dist_unit) for the renewed arrival strip."""
+  eta_time = ""
+  eta_dur = ""
+  if guidance.remaining_time_s is not None and guidance.remaining_time_s > 0.0:
+    total_sec = int(round(guidance.remaining_time_s))
+    now_dt = datetime.fromtimestamp(epoch_s, tz=KST) if epoch_s is not None else datetime.now(KST)
+    arr_dt = now_dt + timedelta(seconds=total_sec)
+    total_min = max(1, int(round(total_sec / 60.0)))
+    hours, mins = divmod(total_min, 60)
+    eta_time = arr_dt.strftime("%H:%M")
+    eta_dur = f"{hours}시간 {mins}분" if hours > 0 and mins > 0 else (f"{hours}시간" if hours > 0 else f"{mins}분")
+
+  dist_val = ""
+  dist_unit = ""
+  if guidance.remaining_distance_m is not None and guidance.remaining_distance_m > 0.0:
+    dist_val, dist_unit = format_turn_distance(guidance.remaining_distance_m, is_metric=is_metric)
+  return eta_time, eta_dur, dist_val, dist_unit
 
 
 def route_guidance_from_messages(carrot_man, nav_instruction=None) -> RouteGuidance | None:

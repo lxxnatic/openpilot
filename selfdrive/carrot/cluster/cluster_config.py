@@ -118,6 +118,13 @@ CLUSTER_LANE_CHANGE_COLOR_YELLOW = 0
 CLUSTER_LANE_CHANGE_COLOR_BLUE = 1
 CLUSTER_LANE_CHANGE_COLOR_ORANGE = 2
 CLUSTER_LANE_CHANGE_COLOR_DEFAULT = CLUSTER_LANE_CHANGE_COLOR_YELLOW
+# ClusterHudTbt: renewed external HUD TBT card & bottom arrival strip (modes 3-5).
+# 0 off, 1 top TBT + secondary next-turn + bottom arrival/traffic bar (default), 2 top TBT cards only.
+CLUSTER_TBT_PARAM = "ClusterHudTbt"
+CLUSTER_TBT_OFF = 0
+CLUSTER_TBT_FULL = 1
+CLUSTER_TBT_CARD_ONLY = 2
+CLUSTER_TBT_DEFAULT = CLUSTER_TBT_FULL
 CLUSTER_RADAR_INFO_NONE = 0
 CLUSTER_RADAR_INFO_VEHICLE_SPEED = 1
 CLUSTER_RADAR_INFO_VEHICLE_SPEED_DISTANCE = 2
@@ -409,6 +416,11 @@ def normalize_cluster_lane_change_color(value: object) -> int:
     """ClusterHudLaneChangeColor as 0 (yellow), 1 (blue) or 2 (orange); anything else is the default, 0."""
     return _normalize_choice(value, (CLUSTER_LANE_CHANGE_COLOR_YELLOW, CLUSTER_LANE_CHANGE_COLOR_BLUE,
                                      CLUSTER_LANE_CHANGE_COLOR_ORANGE), CLUSTER_LANE_CHANGE_COLOR_DEFAULT)
+
+
+def normalize_cluster_tbt_mode(value: object) -> int:
+    """ClusterHudTbt as 0 (off), 1 (TBT + arrival bar) or 2 (TBT card only); anything else is the default, 1."""
+    return _normalize_choice(value, (CLUSTER_TBT_OFF, CLUSTER_TBT_FULL, CLUSTER_TBT_CARD_ONLY), CLUSTER_TBT_DEFAULT)
 
 
 def cluster_display_shows_events(mode: int) -> bool:

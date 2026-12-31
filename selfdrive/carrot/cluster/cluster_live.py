@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_PARAM,
-                            CLUSTER_LANE_CHANGE_TRIGGER_PARAM, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM,
-                            AmbientThemeDetector, VehicleCanLightDecoder, VehicleLightThemeDetector,
-                            normalize_cluster_lane_change_color, normalize_cluster_lane_change_effect,
-                            normalize_cluster_lane_change_trigger)
+                            CLUSTER_LANE_CHANGE_TRIGGER_PARAM, CLUSTER_TBT_PARAM, DEFAULT_LANE_WIDTH_M,
+                            MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM, AmbientThemeDetector, VehicleCanLightDecoder,
+                            VehicleLightThemeDetector, normalize_cluster_lane_change_color,
+                            normalize_cluster_lane_change_effect, normalize_cluster_lane_change_trigger,
+                            normalize_cluster_tbt_mode)
 from cluster_models import (
     ClusterUiState,
     DebugPlotSnapshot,
@@ -250,6 +251,7 @@ class OpenpilotLiveSource:
 
         state = self._with_phone_media(state)
         state = self._with_route_guidance(state)
+        state = self._with_lane_change_effect(state)
         self.last_state = self._with_debug_state(state)
         return self.last_state
 
@@ -1124,9 +1126,9 @@ class OpenpilotLiveSource:
         return self._nav_route_coords
 
     def _with_lane_change_effect(self, state: ClusterUiState) -> ClusterUiState:
-        """ClusterHudLaneChangeEffect, ClusterHudLaneChangeEffectTrigger and ClusterHudLaneChangeColor for layout 3
-        (display only), re-read every second so a change shows at once. Each falls back to its default on its own (a
-        params build without a key)."""
+        """ClusterHudLaneChangeEffect, ClusterHudLaneChangeEffectTrigger, ClusterHudLaneChangeColor and ClusterHudTbt
+        for layout 3 (display only), re-read every second so a change shows at once. Each falls back to its default on
+        its own (a params build without a key)."""
         now = time.monotonic()
         cached = getattr(self, "_lane_change_effect_cache", None)
         if cached is None or now - cached[0] >= 1.0:
@@ -1141,12 +1143,15 @@ class OpenpilotLiveSource:
                     return None
             cached = (now, normalize_cluster_lane_change_effect(read(CLUSTER_LANE_CHANGE_EFFECT_PARAM)),
                       normalize_cluster_lane_change_trigger(read(CLUSTER_LANE_CHANGE_TRIGGER_PARAM)),
-                      normalize_cluster_lane_change_color(read(CLUSTER_LANE_CHANGE_COLOR_PARAM)))
+                      normalize_cluster_lane_change_color(read(CLUSTER_LANE_CHANGE_COLOR_PARAM)),
+                      normalize_cluster_tbt_mode(read(CLUSTER_TBT_PARAM)))
             self._lane_change_effect_cache = cached
-        if (cached[1], cached[2], cached[3]) == (state.lane_change_effect, state.lane_change_trigger,
-                                                 state.lane_change_color):
+        if (cached[1], cached[2], cached[3], cached[4]) == (
+            state.lane_change_effect, state.lane_change_trigger, state.lane_change_color, state.tbt_mode
+        ):
             return state
-        return replace(state, lane_change_effect=cached[1], lane_change_trigger=cached[2], lane_change_color=cached[3])
+        return replace(state, lane_change_effect=cached[1], lane_change_trigger=cached[2],
+                       lane_change_color=cached[3], tbt_mode=cached[4])
 
     def _speed_safety_factor(self) -> float:
         """AutoNaviSpeedSafetyFactor (percent) as a factor, re-read every 5 s."""

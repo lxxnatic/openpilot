@@ -831,7 +831,7 @@ class ArDrawMixin:
       if under is not None:
         size = (22.0 + 12.0 * float(smoothstep((48.0 - road.lead[0]) / 30.0))) * (1.0 + 0.14 * hot)
         ar.marks.append((under[0], under[1], road.lead_m, size, mix(mix(WHITE, AMBER, close), WHITE, crash), road.lead_alpha * beyond * seen))
-      if self.ar_navi_mode:
+      if self.ar_navi_mode and getattr(view, "tbt_mode", 1) != 0:
         guidance = getattr(view, "guidance", None)
         nav_a = float(getattr(view, "nav", 0.0))
         if guidance is not None and nav_a > 0.0 and ar.turn is not None and ar.turn[0] <= TURN_FROM_M:
@@ -947,7 +947,7 @@ class ArDrawMixin:
         paint = rgba(mix(ORANGE, RED, ease[f"{name}_danger"]), alpha * across[None, :] * (y ** 1.4)[:, None])
         canvas.grid(np.stack(np.meshgrid(W * 0.5 + q * x, H - 92.0 + 92.0 * y), axis=2), paint)
     canvas.draw()
-    nav_a = float(getattr(view, "nav", 0.0)) if self.ar_navi_mode else 0.0
+    nav_a = float(getattr(view, "nav", 0.0)) if getattr(view, "tbt_mode", 1) == 1 else 0.0
     for cx, y, metres, size, color, alpha in getattr(ar, "marks", ()):
       self._ar_distance(cx, y, metres, size, color, alpha * amount, H - 22.0 + (L3.ROUTE_Y - 6.0 - H) * nav_a)
 

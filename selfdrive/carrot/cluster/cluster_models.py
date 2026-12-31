@@ -255,6 +255,8 @@ class ClusterUiState:
     lane_change_trigger: int = 1
     # ClusterHudLaneChangeColor for layout 3, that colour: 0 yellow (the default), 1 blue, 2 orange
     lane_change_color: int = 0
+    # ClusterHudTbt for modes 3-5: 0 off, 1 TBT + bottom arrival/traffic bar (default), 2 TBT card only
+    tbt_mode: int = 1
     debug_ui_visible: bool = False
     center_clock_text: str | None = None
     planned_speed_kph: float | None = None

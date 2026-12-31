@@ -1,0 +1,291 @@
+"""Unit and stub-pyray render tests for ClusterHudTbt and renewed external cluster TBT / arrival strip."""
+from __future__ import annotations
+
+import json
+import sys
+import types
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+BUNDLE = Path(__file__).resolve().parents[1]
+ROOT = BUNDLE.parents[2]
+if str(BUNDLE) not in sys.path:
+  sys.path.insert(0, str(BUNDLE))
+
+import cluster_jetson_protocol as PROTO
+import cluster_layout3 as L3
+from cluster_config import (
+  CLUSTER_LANE_CHANGE_COLOR_PARAM,
+  CLUSTER_TBT_CARD_ONLY,
+  CLUSTER_TBT_DEFAULT,
+  CLUSTER_TBT_FULL,
+  CLUSTER_TBT_OFF,
+  CLUSTER_TBT_PARAM,
+  normalize_cluster_tbt_mode,
+)
+from cluster_models import RouteGuidance, SimulatorInput
+from cluster_simulator import ClusterSimulator
+
+
+def _sample_guidance(
+  rem_dist: float = 12400.0,
+  rem_time: float = 900.0,
+  next_info: int | None = 1,
+  next_dist: float | None = 680.0,
+  turn_progress: float | None = 0.42,
+) -> RouteGuidance:
+  return RouteGuidance(
+    turn_info=2,
+    turn_distance_m=245.0,
+    road_name="테헤란로",
+    maneuver_label="우회전",
+    next_turn_info=next_info,
+    next_turn_distance_m=next_dist,
+    remaining_distance_m=rem_dist,
+    remaining_time_s=rem_time,
+    turn_progress=turn_progress,
+    active=True,
+  )
+
+
+def _base_state(**changes):
+  base = ClusterSimulator().update(SimulatorInput(), 0.05)
+  quiet = {
+    "event_text": "",
+    "cruise_display_state": "off",
+    "lfa_active": False,
+    "left_signal": False,
+    "right_signal": False,
+    "left_blindspot": False,
+    "right_blindspot": False,
+    "lane_change": None,
+    "safety_sign_type": None,
+    "safety_sign_distance_m": None,
+    "safety_sign_limit_kph": None,
+    "phone_media": None,
+  }
+  quiet.update(changes)
+  return replace(base, **quiet)
+
+
+def test_cluster_hud_tbt_registered_and_menu_ordered():
+  keys = (ROOT / "common" / "params_keys.h").read_text()
+  assert '{"ClusterHudTbt", {PERSISTENT, INT, "1"}},' in keys
+  catalog = json.loads((ROOT / "selfdrive" / "carrot_settings.json").read_text())
+  entry = next(p for p in catalog["params"] if p["name"] == CLUSTER_TBT_PARAM)
+  assert (entry["min"], entry["max"], entry["default"], entry["unit"]) == (0, 2, 1, 1)
+  for field in ("descr", "edescr", "cdescr"):
+    assert "\n0: " in entry[field] and "\n1: " in entry[field] and "\n2: " in entry[field], field
+  sections = [s for c in catalog["menu"] for g in c["groups"] for s in g.get("groups", []) if s.get("id") == "HUD_BASIC"]
+  params = sections[0]["params"]
+  assert params.index(CLUSTER_TBT_PARAM) == params.index(CLUSTER_LANE_CHANGE_COLOR_PARAM) + 1
+
+
+def test_normalize_cluster_tbt_mode():
+  assert (CLUSTER_TBT_OFF, CLUSTER_TBT_FULL, CLUSTER_TBT_CARD_ONLY, CLUSTER_TBT_DEFAULT) == (0, 1, 2, 1)
+  for raw, expected in (
+    (None, 1),
+    (0, 0),
+    (1, 1),
+    (2, 2),
+    ("0", 0),
+    (b"0", 0),
+    ("1", 1),
+    ("2", 2),
+    (b"2", 2),
+    (3, 1),
+    (-1, 1),
+    ("bad", 1),
+    (True, 1),
+    (False, 1),
+  ):
+    assert normalize_cluster_tbt_mode(raw) == expected, raw
+
+
+def test_jetson_protocol_tbt_roundtrip_and_fallback():
+  base = _base_state()
+  for mode in (0, 1, 2):
+    payload = PROTO.snapshot_to_payload(replace(base, tbt_mode=mode), {"display_mode": 3})
+    decoded, _meta = PROTO.snapshot_from_payload(payload)
+    assert decoded.tbt_mode == mode
+
+  # Older sender omitting "tbt" falls back to default 1.
+  raw = json.loads(PROTO.snapshot_to_payload(replace(base, tbt_mode=2), {"display_mode": 3}).decode("utf-8"))
+  del raw["s"]["tbt"]
+  decoded, _meta = PROTO.snapshot_from_payload(json.dumps(raw).encode("utf-8"))
+  assert decoded.tbt_mode == 1
+
+
+def test_layout3_animator_tbt_modes_and_route_progress():
+  anim = L3.Layout3Animator(seed=1)
+  g_start = _sample_guidance(rem_dist=1000.0)
+  v0 = anim.update(_base_state(tbt_mode=0, route_guidance=g_start), 1.0)
+  assert v0.tbt_mode == 0 and v0.nav == 0.0 and v0.guidance is None and v0.route_progress == 0.0
+
+  # Mode 1: progress advances as remaining distance decreases (two 0.2s steps stay within MAX_DT_S).
+  anim.update(_base_state(tbt_mode=1, route_guidance=g_start), 1.2)
+  v1 = anim.update(_base_state(tbt_mode=1, route_guidance=g_start), 1.4)
+  assert v1.tbt_mode == 1 and v1.nav == 1.0 and v1.route_progress == pytest.approx(0.0)
+
+  v2 = anim.update(_base_state(tbt_mode=1, route_guidance=_sample_guidance(rem_dist=750.0)), 1.6)
+  assert v2.route_progress == pytest.approx(0.25)
+
+  # Reroute (> max(total * 1.15, total + 500)) resets baseline total distance.
+  v3 = anim.update(_base_state(tbt_mode=1, route_guidance=_sample_guidance(rem_dist=2000.0)), 1.8)
+  assert v3.route_progress == pytest.approx(0.0)
+
+  v4 = anim.update(_base_state(tbt_mode=2, route_guidance=_sample_guidance(rem_dist=1500.0)), 2.0)
+  assert v4.tbt_mode == 2 and v4.nav == 1.0 and v4.route_progress == pytest.approx(0.25)
+
+  # Turning TBT off fades nav out and resets route progress.
+  anim.update(_base_state(tbt_mode=0, route_guidance=g_start), 2.2)
+  v5 = anim.update(_base_state(tbt_mode=0, route_guidance=g_start), 2.4)
+  assert v5.tbt_mode == 0 and v5.nav == 0.0 and v5.guidance is None and v5.route_progress == 0.0
+
+
+def test_format_arrival_tokens_and_parts_compat():
+  g = _sample_guidance(rem_dist=12400.0, rem_time=900.0)
+  assert L3.format_arrival_tokens(g, epoch_s=0.0, is_metric=True) == ("09:15", "15분", "12", "km")
+  assert L3.format_arrival_parts(g, epoch_s=0.0, is_metric=True) == ("도착 09:15 (15분)", "12 km")
+
+
+def _make_stub_pyray():
+  rl = types.ModuleType("pyray")
+  rl.WHITE = (255, 255, 255, 255)
+  rl.RL_TRIANGLES = 4
+  rl.TextureFilter = types.SimpleNamespace(TEXTURE_FILTER_BILINEAR=1)
+  rl.Color = lambda *args: tuple(args)
+  rl.Rectangle = lambda x, y, w, h: (float(x), float(y), float(w), float(h))
+  rl.Vector2 = lambda x, y: (float(x), float(y))
+  rl.rl_color4ub = lambda *a: None
+  rl.rl_vertex2f = lambda *a: None
+  rl.rl_check_render_batch_limit = lambda *a: None
+  rl.rl_begin = lambda *a: None
+  rl.rl_end = lambda *a: None
+  rl.rl_push_matrix = lambda: None
+  rl.rl_pop_matrix = lambda: None
+  rl.rl_scalef = lambda *a: None
+  rl.clear_background = lambda *a: None
+  rl.draw_circle_sector = lambda *a: None
+  rl.draw_circle_v = lambda *a: None
+  rl.draw_rectangle_rec = lambda *a: None
+  rl.draw_line_ex = lambda *a: None
+  rl.draw_ring = lambda *a: None
+  rl.draw_text_ex = lambda *a: None
+  rl.begin_scissor_mode = lambda *a: None
+  rl.end_scissor_mode = lambda: None
+  return rl
+
+
+@pytest.mark.parametrize("ar_navi_mode", [False, True])
+@pytest.mark.parametrize("tbt_mode", [0, 1, 2])
+def test_draw_layout3_tbt_geometry_and_gating(monkeypatch, ar_navi_mode, tbt_mode):
+  rl = _make_stub_pyray()
+  monkeypatch.setitem(sys.modules, "pyray", rl)
+  sys.modules.pop("cluster_layout3_draw", None)
+  import cluster_layout3_draw as L3D
+
+  recorded = {"steps": [], "rounded": [], "rounded_lines": [], "linear": [], "grid": [], "text": []}
+
+  class Harness(L3D.Layout3DrawMixin):
+    def __init__(self):
+      self.width = 1920
+      self.height = 480
+      self.is_metric = True
+      self.ar_navi_mode = ar_navi_mode
+      self._text_measure_cache = {}
+      self._l3_scale = (1.0, 1.0)
+
+    def _l3_now(self):
+      return 10.0
+
+    def _l3_epoch(self):
+      return 0.0
+
+    def _draw_ambient_step(self, name, fn):
+      recorded["steps"].append(name)
+      fn()
+
+    def _l3_measure(self, text, size, weight, spacing_em=0.0):
+      return (len(text) * size * 0.56, size * 1.19)
+
+    def _l3_text(self, text, x, cy, size, color, weight="regular", anchor="center", spacing_em=0.0):
+      recorded["text"].append((text, x, cy, size, color))
+      return len(text) * size * 0.56
+
+    def _l3_text_baseline(self, text, x, baseline, size, color, weight, spacing_em=0.0):
+      recorded["text"].append((text, x, baseline, size, color))
+      return len(text) * size * 0.56
+
+    def _l3_rounded(self, x, y, w, h, radius, fill=None, line=None, line_width=1.0):
+      recorded["rounded"].append((x, y, w, h, radius, fill, line, line_width))
+      if line is not None:
+        recorded["rounded_lines"].append((x, y, w, h, radius, line, line_width))
+
+    def _l3_linear(self, x, y, w, h, stops, horizontal, reverse=False, alpha=1.0):
+      recorded["linear"].append((x, y, w, h, stops, horizontal, alpha))
+
+    def _l3_grid(self, xs, ys, color_at):
+      recorded["grid"].append((list(xs), list(ys)))
+
+    def _l3_pill(self, x, y, w, h, fill=None):
+      recorded["rounded"].append((x, y, w, h, h * 0.5, fill, None, 0.0))
+
+    def _l3_fan(self, center, points, center_color, edge_colors):
+      pass
+
+    def _l3_polygon(self, points, color):
+      pass
+
+    def _draw_park_screen(self, state, park, now):
+      pass
+
+    def _l3_left(self, state, view):
+      pass
+
+    def _l3_sign(self, state, view):
+      pass
+
+    def _l3_music(self, state, view):
+      pass
+
+    def _l3_curtain(self, state, view):
+      pass
+
+  h = Harness()
+  anim = L3.Layout3Animator(seed=1)
+  h._l3_anim = anim
+  g = _sample_guidance(rem_dist=1000.0, rem_time=900.0)
+  st = _base_state(tbt_mode=tbt_mode, route_guidance=g)
+  # Warm up animator so nav reaches 1.0 when enabled.
+  anim.update(st, 9.0)
+  anim.update(st, 9.5)
+  h._draw_layout3(st)
+
+  assert ("l3.turn" in recorded["steps"]) == (tbt_mode in (1, 2))
+  assert ("l3.route" in recorded["steps"]) == (tbt_mode == 1)
+
+  # Clock is hidden when TBT card is active (nav == 1.0), visible when tbt_mode == 0.
+  clock_drawn = any(item[0] == L3.clock_text(0.0) for item in recorded["text"])
+  assert clock_drawn == (tbt_mode == 0)
+
+  if tbt_mode in (1, 2):
+    # Main card 580x76 @ y=10 with no rounded outline (topBottom gradient border only).
+    main = next(r for r in recorded["rounded"] if r[2] == pytest.approx(580.0) and r[3] == pytest.approx(76.0))
+    assert main[0] == pytest.approx(670.0) and main[1] == pytest.approx(10.0) and main[4] == pytest.approx(10.0)
+    assert main[6] is None
+    # Secondary bottom card 200x40 @ y=101 centered under main card.
+    nxt = next(r for r in recorded["rounded"] if r[2] == pytest.approx(200.0) and r[3] == pytest.approx(40.0))
+    assert nxt[0] == pytest.approx(860.0) and nxt[1] == pytest.approx(101.0) and nxt[4] == pytest.approx(10.0)
+    assert nxt[6] is None
+    assert not recorded["rounded_lines"]
+    # Horizontal top/bottom border strips for both cards.
+    tb = [ln for ln in recorded["linear"] if ln[5] is True and ln[3] <= 2.0]
+    assert len(tb) == 4
+  if tbt_mode == 1:
+    # Bottom frameless feathered gradient scrim.
+    assert any(xs[-1] - xs[0] >= 700.0 and ys[-1] == pytest.approx(480.0) for xs, ys in recorded["grid"])
+    assert any("도착 " in item[0] for item in recorded["text"])
+    assert any(item[0] == "09:15" for item in recorded["text"])

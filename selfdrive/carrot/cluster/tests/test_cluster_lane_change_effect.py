@@ -101,7 +101,8 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   assert source._with_lane_change_effect(state).lane_change_effect == 0, "cached for a second"
   clock[0] += 0.6
   assert source._with_lane_change_effect(state) is state, "back to the defaults, the state is passed through"
-  assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_TRIGGER_PARAM, CLUSTER_LANE_CHANGE_COLOR_PARAM] * 2
+  assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_TRIGGER_PARAM,
+                   CLUSTER_LANE_CHANGE_COLOR_PARAM, "ClusterHudTbt"] * 2
   source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 0, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: KeyError("unknown"),
                           CLUSTER_LANE_CHANGE_COLOR_PARAM: 2}
   clock[0] += 1.0

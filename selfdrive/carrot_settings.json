@@ -527,6 +527,7 @@
                 "ClusterHudLaneChangeEffect",
                 "ClusterHudLaneChangeEffectTrigger",
                 "ClusterHudLaneChangeColor",
+                "ClusterHudTbt",
                 "ClusterHudTheme"
               ]
             },
@@ -3231,6 +3232,22 @@
       "min": 0,
       "max": 2,
       "default": 0,
+      "unit": 1
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudTbt",
+      "title": "외부 HUD TBT 안내(1)",
+      "descr": "새 계기판(표시 모드 3·4·5)에서 턴바이턴(TBT) 안내 카드 및 하단 도착·진행 바 표시 설정\n0: 끄기\n1: TBT + 하단 도착·진행 바\n2: TBT 카드만 표시 (메인 + 다음 안내)",
+      "egroup": "CLUSTER HUD",
+      "etitle": "External HUD TBT Guidance(1)",
+      "edescr": "Turn-by-turn (TBT) card and bottom arrival/traffic bar on the new cluster (display modes 3, 4, and 5)\n0: Off\n1: TBT + bottom arrival & progress bar\n2: TBT cards only (main + next turn)",
+      "cgroup": "外部 HUD",
+      "ctitle": "外部 HUD TBT 导航(1)",
+      "cdescr": "新仪表盘(显示模式 3·4·5)的转向提示(TBT)卡片与底部到达/进度条显示设置\n0: 关闭\n1: TBT + 底部到达与进度条\n2: 仅显示 TBT 卡片(主卡片 + 下一转向)",
+      "min": 0,
+      "max": 2,
+      "default": 1,
       "unit": 1
     },
     {

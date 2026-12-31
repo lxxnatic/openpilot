@@ -320,6 +320,7 @@ class Layout3DrawMixin(ParkDrawMixin):
             lane_effect=view.lane_effect, star_travel=view.star_travel, star_sweep=view.star_sweep,
             sparks=view.sparks, signal_side=view.signal_side, lane_color=view.lane_color,
             guidance=view.guidance, nav=view.nav,
+            tbt_mode=view.tbt_mode, route_progress=view.route_progress,
           )
           self._draw_ambient_step("l3.bsd", lambda: self._l3_bsd(state, bsd_view))
         steps = [
@@ -328,8 +329,10 @@ class Layout3DrawMixin(ParkDrawMixin):
           ("l3.clock", self._l3_clock),
           ("l3.music", self._l3_music),
         ]
-        if self.ar_navi_mode:
-          steps.extend((("l3.turn", self._l3_turn), ("l3.route", self._l3_route)))
+        if view.tbt_mode in (1, 2):
+          steps.append(("l3.turn", self._l3_turn))
+        if view.tbt_mode == 1:
+          steps.append(("l3.route", self._l3_route))
         steps.append(("l3.curtain", self._l3_curtain))
         for name, fn in steps:
           self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
@@ -556,7 +559,7 @@ class Layout3DrawMixin(ParkDrawMixin):
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View | None, alpha: float = 1.0) -> None:
-    if self.ar_navi_mode and view is not None and view.nav > 0.0:
+    if view is not None and view.tbt_mode in (1, 2) and view.nav > 0.0:
       alpha *= 1.0 - view.nav
     if alpha <= 0.01:
       return
@@ -666,7 +669,23 @@ class Layout3DrawMixin(ParkDrawMixin):
     self.__dict__["_l3_cover"] = (art_hash, texture)
     return texture
 
-  # --- Mode 5 navigation TBT & arrival strip -----------------------------------------------------------------------
+  # --- Modes 3-5 navigation TBT & arrival strip --------------------------------------------------------------------
+  def _l3_top_bottom_border(self, x: float, y: float, w: float, h: float, thick: float, color, alpha: float) -> None:
+    """Horizontal-only top/bottom gradient border strips (no left/right side borders)."""
+    if thick <= 0.0 or w <= 0.0 or h <= 0.0 or alpha <= 0.0:
+      return
+    r, g, b, ca = color
+    base = (ca / 255.0) * alpha
+    stops = (
+      (0.0, L3.rgba(r, g, b, 0.0)),
+      (0.10, L3.rgba(r, g, b, 0.72 * base)),
+      (0.50, L3.rgba(r, g, b, 0.95 * base)),
+      (0.90, L3.rgba(r, g, b, 0.72 * base)),
+      (1.0, L3.rgba(r, g, b, 0.0)),
+    )
+    self._l3_linear(x, y, w, thick, stops, horizontal=True)
+    self._l3_linear(x, y + h - thick, w, thick, stops, horizontal=True)
+
   def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     guidance = view.guidance
     a = float(view.nav)
@@ -682,62 +701,83 @@ class Layout3DrawMixin(ParkDrawMixin):
       return
 
     w, h, r = L3.TBT_W, L3.TBT_H, L3.TBT_R
-    has_next = guidance.next_turn_info is not None and (guidance.next_turn_distance_m or 0.0) > 0.0
-    total_w = w + (12.0 + L3.NEXT_TAB_W if has_next else 0.0)
-    x0 = (L3.DESIGN_W - total_w) * 0.5
+    x0 = L3.tbt_card_x(w)
     y0 = L3.TBT_Y
     cy = y0 + h * 0.5
 
-    self._l3_rounded(x0, y0, w, h, r, fill=L3.with_alpha(L3.CARD_FILL, a),
-                     line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.2)
+    self._l3_rounded(x0, y0, w, h, r, fill=L3.with_alpha(L3.TBT_CARD_FILL, a))
+    self._l3_top_bottom_border(x0, y0, w, h, L3.TBT_BORDER_W, L3.TBT_BORDER, a)
+
+    prog = guidance.turn_progress
+    if prog is not None and 0.0 < prog <= 1.0:
+      inset = max(2.0, r * 0.7)
+      bar_x = x0 + inset
+      bar_w = max(0.0, w - 2.0 * inset)
+      bar_y = y0 + h - L3.TBT_BAR_H - max(1.0, L3.TBT_BORDER_W)
+      if bar_w > 0.0:
+        self._l3_pill(bar_x, bar_y, bar_w, L3.TBT_BAR_H, fill=L3.with_alpha(L3.TBT_BAR_TRACK, a))
+        self._l3_pill(bar_x, bar_y, max(L3.TBT_BAR_H, bar_w * prog), L3.TBT_BAR_H,
+                      fill=L3.with_alpha(L3.TBT_BAR_FILL, a))
 
     icon_cx = x0 + L3.TBT_PAD + L3.TBT_ICON * 0.5
     self._l3_turn_icon(L3.turn_icon_kind(guidance.turn_info), icon_cx, cy - 2.0, L3.TBT_ICON,
-                       L3.with_alpha(L3.WHITE, a))
+                       L3.with_alpha(L3.TBT_BORDER, a))
 
-    dist_x = x0 + L3.TBT_PAD + L3.TBT_ICON + 18.0
+    dist_x = x0 + L3.TBT_PAD + L3.TBT_ICON + 16.0
     text_x = dist_x
     if dist_val:
       val_w, _ = self._l3_measure(dist_val, L3.TBT_VALUE_SIZE, "semibold_num", -0.03)
       unit_w, _ = self._l3_measure(dist_unit, L3.TBT_UNIT_SIZE, "medium")
       baseline = cy + (L3_ASCENT - 0.5) * L3.TBT_VALUE_SIZE * L3_EM_TO_RAYLIB - 2.0
-      white = L3.with_alpha(L3.WHITE, a)
-      muted = L3.with_alpha(L3.TEXT_MUTED, a)
-      self._l3_text_baseline(dist_val, dist_x, baseline, L3.TBT_VALUE_SIZE, white, "semibold_num", -0.03)
-      self._l3_text_baseline(dist_unit, dist_x + val_w + 4.0, baseline, L3.TBT_UNIT_SIZE, muted, "medium")
-      text_x = dist_x + max(126.0, val_w + unit_w + 22.0)
+      main_c = L3.with_alpha(L3.TBT_TEXT_MAIN, a)
+      muted_c = L3.with_alpha(L3.TBT_TEXT_MUTED, a)
+      self._l3_text_baseline(dist_val, dist_x, baseline, L3.TBT_VALUE_SIZE, main_c, "semibold_num", -0.03)
+      self._l3_text_baseline(dist_unit, dist_x + val_w + 4.0, baseline, L3.TBT_UNIT_SIZE, muted_c, "medium")
+      div_x = dist_x + max(112.0, val_w + unit_w + 18.0)
+      div_h = max(36.0, h * 0.54)
+      rl.draw_rectangle_rec(
+        rl.Rectangle(div_x, cy - div_h * 0.5 - 1.0, L3.TBT_DIVIDER_W, div_h),
+        rl.Color(*L3.with_alpha(L3.TBT_DIVIDER, a)),
+      )
+      text_x = div_x + 18.0
 
     box_w = max(80.0, (x0 + w - L3.TBT_PAD) - text_x)
     if road and label and road != label:
-      self._l3_marquee(road, text_x, cy - 15.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.WHITE, a), "semibold", view.t,
-                       box_w=box_w, align="left")
-      self._l3_marquee(label, text_x, cy + 19.0, L3.TBT_LABEL_SIZE, L3.with_alpha(L3.TEXT_MUTED, a), "regular", view.t,
-                       box_w=box_w, align="left")
+      self._l3_marquee(road, text_x, cy - 16.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold",
+                       view.t, box_w=box_w, align="left")
+      self._l3_marquee(label, text_x, cy + 16.0, L3.TBT_LABEL_SIZE, L3.with_alpha(L3.TBT_LABEL_COLOR, a), "regular",
+                       view.t, box_w=box_w, align="left")
     elif road or label:
-      self._l3_marquee(road or label, text_x, cy - 2.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.WHITE, a), "semibold", view.t,
-                       box_w=box_w, align="left")
+      self._l3_marquee(road or label, text_x, cy - 2.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold",
+                       view.t, box_w=box_w, align="left")
 
-    prog = guidance.turn_progress
-    if prog is not None and 0.0 < prog <= 1.0:
-      bar_x = x0 + r
-      bar_w = w - 2.0 * r
-      bar_y = y0 + h - L3.TBT_BAR_H - 4.0
-      self._l3_pill(bar_x, bar_y, bar_w, L3.TBT_BAR_H, fill=L3.with_alpha(L3.TRACK, a))
-      self._l3_pill(bar_x, bar_y, max(L3.TBT_BAR_H, bar_w * prog), L3.TBT_BAR_H, fill=L3.with_alpha(L3.NAV_ACCENT, a))
-
+    has_next = guidance.next_turn_info is not None and (guidance.next_turn_distance_m or 0.0) > 0.0
     if has_next:
-      nx = x0 + w + 12.0
-      ny = y0 + (h - L3.NEXT_TAB_H) * 0.5
-      ncx = nx + 34.0
-      ncy = ny + L3.NEXT_TAB_H * 0.5
-      self._l3_rounded(nx, ny, L3.NEXT_TAB_W, L3.NEXT_TAB_H, L3.NEXT_TAB_R,
-                       fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.0)
-      self._l3_turn_icon(L3.turn_icon_kind(guidance.next_turn_info), ncx, ncy, L3.NEXT_TURN_ICON,
-                         L3.with_alpha(L3.NAV_ACCENT, a))
+      nw, nh, nr = L3.NEXT_W, L3.NEXT_H, L3.NEXT_R
+      nx = x0 + (w - nw) * 0.5
+      ny = y0 + h + L3.NEXT_GAP
+      ncy = ny + nh * 0.5
+      self._l3_rounded(nx, ny, nw, nh, nr, fill=L3.with_alpha(L3.NEXT_CARD_FILL, a))
+      self._l3_top_bottom_border(nx, ny, nw, nh, max(1.0, L3.TBT_BORDER_W * 0.85), L3.TBT_BORDER, a * 0.88)
+
       nv, nu = L3.format_turn_distance(guidance.next_turn_distance_m, is_metric=metric)
-      self._l3_text("다음", nx + 60.0, ny + 16.0, 15.0, L3.with_alpha(L3.TEXT_MUTED, a), "regular", anchor="left")
-      if nv:
-        self._l3_text(f"{nv}{nu}", nx + 60.0, ny + 37.0, 21.0, L3.with_alpha(L3.WHITE, a), "semibold_num", anchor="left")
+      next_dist = f"{nv}{nu}" if nv else ""
+      lbl_text = "다음"
+      lbl_w, _ = self._l3_measure(lbl_text, L3.NEXT_LABEL_SIZE, "regular")
+      icon_sz = L3.NEXT_ICON_SIZE
+      dist_w = self._l3_measure(next_dist, L3.NEXT_FONT_SIZE, "semibold_num")[0] if next_dist else 0.0
+      gap = 10.0
+      total_inner = lbl_w + gap + icon_sz + (gap + dist_w if next_dist else 0.0)
+      ix = nx + (nw - total_inner) * 0.5
+      self._l3_text(lbl_text, ix, ncy, L3.NEXT_LABEL_SIZE, L3.with_alpha(L3.TBT_TEXT_MUTED, a), "regular",
+                    anchor="left")
+      ix += lbl_w + gap
+      self._l3_turn_icon(L3.turn_icon_kind(guidance.next_turn_info), ix + icon_sz * 0.5, ncy, icon_sz,
+                         L3.with_alpha(L3.TBT_BORDER, a))
+      if next_dist:
+        ix += icon_sz + gap
+        self._l3_text(next_dist, ix, ncy, L3.NEXT_FONT_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold_num",
+                      anchor="left")
 
   def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     guidance = view.guidance
@@ -745,28 +785,81 @@ class Layout3DrawMixin(ParkDrawMixin):
     if guidance is None or a <= 0.01:
       return
     metric = bool(getattr(self, "is_metric", True))
-    eta_text, dist_text = L3.format_arrival_parts(guidance, self._l3_epoch(), is_metric=metric)
-    if not eta_text and not dist_text:
+    eta_time, eta_dur, dist_val, dist_unit = L3.format_arrival_tokens(guidance, self._l3_epoch(), is_metric=metric)
+    if not eta_time and not dist_val:
       return
-    eta_w = self._l3_measure(eta_text, 22.0, "semibold")[0] if eta_text else 0.0
-    dist_w = self._l3_measure(dist_text, 22.0, "semibold_num")[0] if dist_text else 0.0
-    sep_w = 24.0 if (eta_text and dist_text) else 0.0
-    content_w = eta_w + sep_w + dist_w
-    pill_w = max(210.0, min(L3.ROUTE_W, content_w + 52.0))
-    x0 = L3.ROUTE_CX - pill_w * 0.5
-    y0 = L3.ROUTE_Y
-    cy = y0 + L3.ROUTE_H * 0.5
-    self._l3_rounded(x0, y0, pill_w, L3.ROUTE_H, L3.ROUTE_R,
-                     fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.0)
-    tx = L3.ROUTE_CX - content_w * 0.5
-    if eta_text:
-      self._l3_text(eta_text, tx, cy, 22.0, L3.with_alpha(L3.WHITE, a), "semibold", anchor="left")
-      tx += eta_w
-    if eta_text and dist_text:
-      self._l3_text("·", tx + sep_w * 0.5, cy, 22.0, L3.with_alpha(L3.TEXT_MUTED, a), "semibold", anchor="center")
-      tx += sep_w
-    if dist_text:
-      self._l3_text(dist_text, tx, cy, 22.0, L3.with_alpha(L3.NAV_ACCENT, a), "semibold_num", anchor="left")
+
+    scrim_w = 820.0
+    scrim_x = L3.ROUTE_CX - scrim_w * 0.5
+    scrim_y = max(0.0, L3.ROUTE_Y - 48.0)
+    scrim_h = L3.PANEL_H - scrim_y
+    v_stops = ((0.0, L3.ARRIVAL_SCRIM_TOP), (1.0, L3.ARRIVAL_SCRIM_BOT))
+    feather = 140.0
+    xs = [scrim_x, scrim_x + feather, scrim_x + scrim_w - feather, scrim_x + scrim_w]
+    ys = [scrim_y, scrim_y + scrim_h * 0.5, L3.PANEL_H]
+
+    def scrim_color(px: float, py: float):
+      hx = min(1.0, max(0.0, min(px - scrim_x, (scrim_x + scrim_w) - px) / feather))
+      fy = (py - scrim_y) / max(1.0, scrim_h)
+      return L3.with_alpha(L3.stop_color(v_stops, fy), a * hx)
+
+    self._l3_grid(xs, ys, scrim_color)
+
+    tokens: list[tuple[str, float, str, L3.Color]] = []
+    if eta_time:
+      tokens.append(("도착 ", L3.ARRIVAL_MUTED_SIZE, "regular", L3.TBT_TEXT_MUTED))
+      tokens.append((eta_time, L3.ARRIVAL_FONT_SIZE, "semibold_num", L3.TBT_TEXT_MAIN))
+      if eta_dur:
+        tokens.append((f" ({eta_dur})", L3.ARRIVAL_MUTED_SIZE, "regular", L3.TBT_TEXT_MUTED))
+    if eta_time and dist_val:
+      tokens.append(("  |  ", L3.ARRIVAL_MUTED_SIZE * 0.9, "regular", L3.rgba(255, 255, 255, 0.28)))
+    if dist_val:
+      tokens.append((dist_val, L3.ARRIVAL_FONT_SIZE, "semibold_num", L3.TBT_TEXT_MAIN))
+      if dist_unit:
+        tokens.append((f" {dist_unit}", L3.ARRIVAL_MUTED_SIZE, "medium", L3.TBT_TEXT_MUTED))
+
+    widths = [self._l3_measure(txt, sz, wt)[0] for txt, sz, wt, _ in tokens]
+    tx = L3.ROUTE_CX - sum(widths) * 0.5
+    text_cy = L3.ROUTE_Y + L3.ARRIVAL_FONT_SIZE * 0.5 + 4.0
+    baseline = text_cy + (L3_ASCENT - 0.5) * L3.ARRIVAL_FONT_SIZE * L3_EM_TO_RAYLIB
+    for (txt, sz, wt, col), tw in zip(tokens, widths, strict=True):
+      self._l3_text_baseline(txt, tx, baseline, sz, L3.with_alpha(col, a), wt)
+      tx += tw
+
+    bw = L3.ARRIVAL_BAR_W
+    bh = L3.ARRIVAL_BAR_H
+    br = bh * 0.5
+    bx = L3.ROUTE_CX - bw * 0.5
+    by = L3.PANEL_H - L3.ARRIVAL_BOTTOM - bh - 3.0
+    sx_end = bx + bw * 0.52
+    sl_end = bx + bw * 0.77
+    c_smooth = rl.Color(*L3.with_alpha(L3.TRAFFIC_SMOOTH, a))
+    c_slow = rl.Color(*L3.with_alpha(L3.TRAFFIC_SLOW, a))
+    c_cong = rl.Color(*L3.with_alpha(L3.TRAFFIC_CONGESTED, a))
+    rl.draw_circle_sector(rl.Vector2(bx + br, by + br), br, 90.0, 270.0, 16, c_smooth)
+    rl.draw_rectangle_rec(rl.Rectangle(bx + br, by, max(0.0, sx_end - (bx + br)), bh), c_smooth)
+    rl.draw_rectangle_rec(rl.Rectangle(sx_end, by, max(0.0, sl_end - sx_end), bh), c_slow)
+    rl.draw_rectangle_rec(rl.Rectangle(sl_end, by, max(0.0, (bx + bw - br) - sl_end), bh), c_cong)
+    rl.draw_circle_sector(rl.Vector2(bx + bw - br, by + br), br, -90.0, 90.0, 16, c_cong)
+
+    prog = max(0.0, min(1.0, float(view.route_progress)))
+    if prog > 0.0:
+      dim_col = L3.with_alpha(L3.TRAFFIC_PAST_DIM, a)
+      px_end = bx + bw * prog
+      if prog >= 0.995:
+        self._l3_pill(bx, by, bw, bh, fill=dim_col)
+      elif px_end <= bx + br:
+        self._l3_pill(bx, by, max(bh, bw * prog), bh, fill=dim_col)
+      else:
+        c_dim = rl.Color(*dim_col)
+        rl.draw_circle_sector(rl.Vector2(bx + br, by + br), br, 90.0, 270.0, 16, c_dim)
+        rl.draw_rectangle_rec(rl.Rectangle(bx + br, by, max(0.0, min(px_end, bx + bw - br) - (bx + br)), bh), c_dim)
+
+    thumb_r = max(6.0, bh * 0.95)
+    thumb_x = bx + bw * prog
+    thumb_y = by + bh * 0.5
+    rl.draw_circle_v(rl.Vector2(thumb_x, thumb_y), thumb_r + 2.0, rl.Color(*L3.with_alpha((6, 9, 15, 255), a)))
+    rl.draw_circle_v(rl.Vector2(thumb_x, thumb_y), thumb_r, rl.Color(*L3.with_alpha(L3.TBT_BORDER, a)))
 
   def _l3_turn_icon(self, kind: str, cx: float, cy: float, size: float, color) -> None:
     """Crisp vector turn maneuver arrow rendered directly in raylib (no external PNG assets needed)."""
