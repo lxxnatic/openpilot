@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LxxnaTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#05080F</item>
+        <item name="android:colorBackground">#05080F</item>
+        <item name="android:statusBarColor">#05080F</item>
+        <item name="android:navigationBarColor">#05080F</item>
+        <item name="android:colorPrimary">#8ADAFF</item>
+        <item name="android:colorAccent">#8ADAFF</item>
+        <item name="android:textColorPrimary">#F8FAFC</item>
+        <item name="android:textColorSecondary">#94A3B8</item>
+    </style>
+</resources>

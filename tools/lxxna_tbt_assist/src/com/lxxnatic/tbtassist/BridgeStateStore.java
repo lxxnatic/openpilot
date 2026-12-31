@@ -1,0 +1,209 @@
+package com.lxxnatic.tbtassist;
+
+import android.graphics.Bitmap;
+
+import com.lxxnatic.tbtassist.Models.BridgeStatus;
+import com.lxxnatic.tbtassist.Models.MediaSnapshot;
+import com.lxxnatic.tbtassist.Models.NavApp;
+import com.lxxnatic.tbtassist.Models.NavPriority;
+import com.lxxnatic.tbtassist.Models.TbtSnapshot;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.Date;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+
+public final class BridgeStateStore {
+    public interface Listener {
+        void onStateChanged();
+    }
+
+    private static final int MAX_LOGS = 30;
+    private static final long DISCOVERY_TTL_MS = 30_000L;
+    private static final BridgeStateStore INSTANCE = new BridgeStateStore();
+
+    public static BridgeStateStore get() {
+        return INSTANCE;
+    }
+
+    private final NavPriorityArbitrator arbitrator = new NavPriorityArbitrator();
+    private final CopyOnWriteArraySet<Listener> listeners = new CopyOnWriteArraySet<>();
+    private final Deque<String> logs = new ArrayDeque<>();
+    private final SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm:ss", Locale.US);
+
+    private volatile boolean serviceRunning = false;
+    private volatile String discoveredIp = "";
+    private volatile long discoveredAtMs = 0L;
+    private volatile String lastTbtResult = "대기";
+    private volatile long lastTbtSentMs = 0L;
+    private volatile String lastMediaResult = "대기";
+    private volatile long lastMediaSentMs = 0L;
+    private volatile String lastPingResult = "";
+    private volatile MediaSnapshot media = null;
+    private volatile Bitmap mediaPreviewBitmap = null;
+    private volatile Runnable wakeCallback = null;
+
+    private BridgeStateStore() {}
+
+    public void addListener(Listener l) {
+        listeners.add(l);
+    }
+
+    public void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    public void setWakeCallback(Runnable wake) {
+        this.wakeCallback = wake;
+    }
+
+    private void notifyChanged(boolean wakeNetwork) {
+        if (wakeNetwork) {
+            Runnable wake = this.wakeCallback;
+            if (wake != null) {
+                wake.run();
+            }
+        }
+        for (Listener l : listeners) {
+            l.onStateChanged();
+        }
+    }
+
+    public void setServiceRunning(boolean running) {
+        this.serviceRunning = running;
+        addLog(running ? "전송 서비스 시작" : "전송 서비스 중지");
+        notifyChanged(false);
+    }
+
+    public boolean isServiceRunning() {
+        return serviceRunning;
+    }
+
+    public void updateTbt(TbtSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        arbitrator.update(snapshot);
+        notifyChanged(true);
+    }
+
+    public void clearTbtSlot(NavApp app, String slot) {
+        arbitrator.clearSlot(app, slot);
+        notifyChanged(true);
+    }
+
+    public void updateMedia(MediaSnapshot snapshot, Bitmap preview) {
+        this.media = snapshot;
+        if (preview != null || snapshot == null || snapshot.artBase64.isEmpty()) {
+            this.mediaPreviewBitmap = preview;
+        }
+        notifyChanged(true);
+    }
+
+    public Bitmap getMediaPreviewBitmap() {
+        return mediaPreviewBitmap;
+    }
+
+    public MediaSnapshot getMedia() {
+        return media;
+    }
+
+    public TbtSnapshot getActiveTbt(NavPriority priority, long nowMs) {
+        return arbitrator.selectActive(priority, nowMs);
+    }
+
+    public void updateDiscoveredIp(String ip, long nowMs) {
+        if (ip == null || ip.trim().isEmpty()) {
+            return;
+        }
+        String clean = ip.trim();
+        boolean changed = !clean.equals(this.discoveredIp);
+        this.discoveredIp = clean;
+        this.discoveredAtMs = nowMs;
+        if (changed) {
+            addLog("comma 자동 탐색: " + clean);
+            notifyChanged(true);
+        }
+    }
+
+    public String resolveTargetIp(AppConfig config, long nowMs) {
+        if (config.isAutoDiscover() && !discoveredIp.isEmpty() && (nowMs - discoveredAtMs) <= DISCOVERY_TTL_MS) {
+            return discoveredIp;
+        }
+        return config.getManualIp();
+    }
+
+    public String resolveIpSource(AppConfig config, long nowMs) {
+        if (config.isAutoDiscover() && !discoveredIp.isEmpty() && (nowMs - discoveredAtMs) <= DISCOVERY_TTL_MS) {
+            return "자동 탐색";
+        }
+        if (!config.getManualIp().isEmpty()) {
+            return "수동 IP";
+        }
+        return "미연결";
+    }
+
+    public void recordTbtSend(String result, long nowMs) {
+        this.lastTbtResult = result;
+        this.lastTbtSentMs = nowMs;
+        notifyChanged(false);
+    }
+
+    public void recordMediaSend(String result, long nowMs) {
+        this.lastMediaResult = result;
+        this.lastMediaSentMs = nowMs;
+        notifyChanged(false);
+    }
+
+    public void recordPingResult(String result) {
+        this.lastPingResult = result;
+        addLog(result);
+        notifyChanged(false);
+    }
+
+    public void addLog(String message) {
+        if (message == null || message.isEmpty()) {
+            return;
+        }
+        String line;
+        synchronized (logs) {
+            String ts = timeFmt.format(new Date());
+            line = "[" + ts + "] " + message;
+            logs.addFirst(line);
+            while (logs.size() > MAX_LOGS) {
+                logs.removeLast();
+            }
+        }
+    }
+
+    public void notifySettingsChanged() {
+        notifyChanged(true);
+    }
+
+    public BridgeStatus snapshot(AppConfig config, long nowMs) {
+        List<String> logCopy;
+        synchronized (logs) {
+            logCopy = new ArrayList<>(logs);
+        }
+        NavPriority priority = config.getPriority();
+        return new BridgeStatus(
+                serviceRunning,
+                resolveTargetIp(config, nowMs),
+                resolveIpSource(config, nowMs),
+                arbitrator.isAppActive(NavApp.TMAP, nowMs),
+                arbitrator.isAppActive(NavApp.NAVER_MAP, nowMs),
+                arbitrator.selectActive(priority, nowMs),
+                media,
+                lastTbtResult,
+                lastTbtSentMs,
+                lastMediaResult,
+                lastMediaSentMs,
+                lastPingResult,
+                logCopy
+        );
+    }
+}

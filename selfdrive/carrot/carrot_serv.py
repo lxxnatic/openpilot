@@ -93,6 +93,7 @@ class CarrotServ:
     self.active_sdi_count_max = 200 # 20 sec
 
     self.active_kisa_count = 0
+    self.tbt_only_mode = False
 
     self.nSdiType = -1
     self.nSdiSpeedLimit = 0
@@ -396,7 +397,7 @@ class CarrotServ:
     else:
       self.navTypeNext, self.navModifierNext, self.xTurnInfoNext = "invalid", "", -1
 
-    if self.nTBTDist > 0 and self.xTurnInfo > 0:
+    if self.nTBTDist > 0 and self.xTurnInfo >= 0:
       self.xDistToTurn = self.nTBTDist
     if self.nTBTDistNext > 0 and self.xTurnInfoNext > 0:
       self.xDistToTurnNext = self.nTBTDistNext + self.nTBTDist
@@ -867,7 +868,7 @@ class CarrotServ:
       distanceTraveled = sm['selfdriveState'].distanceTraveled
       delta_dist = distanceTraveled - self.totalDistance
       self.totalDistance = distanceTraveled
-      if CS.speedLimit > 0 and self.active_carrot <= 1:
+      if CS.speedLimit > 0 and (self.active_carrot <= 1 or self.tbt_only_mode):
         self.nRoadLimitSpeed = CS.speedLimit
     else:
       v_ego = v_ego_kph = 0
@@ -894,7 +895,7 @@ class CarrotServ:
       self.active_carrot = 0
 
     limit_speed = 200
-    if self.autoRoadSpeedLimitOffset >= 0 and self.active_carrot>=2:
+    if self.autoRoadSpeedLimitOffset >= 0 and self.active_carrot >= 2 and not self.tbt_only_mode:
       if self.nRoadLimitSpeed >= 30:
         road_speed_limit_offset = self.autoRoadSpeedLimitOffset
         if not self.is_metric:
@@ -902,11 +903,16 @@ class CarrotServ:
         limit_speed = self.nRoadLimitSpeed + road_speed_limit_offset
 
     if self.active_carrot <= 1:
+      self.tbt_only_mode = False
       self.xSpdType = self.navType = self.xTurnInfo = self.xTurnInfoNext = -1
       self.nSdiType = self.nSdiBlockType = self.nSdiPlusBlockType = -1
       self.nTBTTurnType = self.nTBTTurnTypeNext = -1
+      self.szTBTMainText = ""
+      self.szNearDirName = ""
+      self.szFarDirName = ""
       self.roadcate = 8
       self.nGoPosDist = 0
+      self.nGoPosTime = 0
     if self.active_carrot <= 1 or self.active_kisa_count > 0:
       self.update_nav_instruction(sm)
 
@@ -1116,7 +1122,7 @@ class CarrotServ:
         maneuver['type'] = navType
         maneuver['modifier'] = navModifier
         maneuvers.append(maneuver)
-        if self.nTBTDistNext >= self.nTBTDist:
+        if self.nTBTDistNext > 0 and (self.tbt_only_mode or self.nTBTDistNext >= self.nTBTDist):
           maneuver = {}
           maneuver['distance'] = float(self.nTBTDistNext)
           maneuver['type'] = navTypeNext
@@ -1221,8 +1227,43 @@ class CarrotServ:
         self.goalPosY = float(json.get("goalPosY", self.goalPosY))
         self.szGoalName = json.get("szGoalName", self.szGoalName)
 
-    if "nRoadLimitSpeed" in json:
+    if json.get("tbtOnly"):
+      if json.get("tbtActive") is False:
+        self.tbt_only_mode = False
+        self.active_sdi_count = 0
+        self.nTBTDist = 0
+        self.nTBTTurnType = -1
+        self.szTBTMainText = ""
+        self.szNearDirName = ""
+        self.szFarDirName = ""
+        self.nTBTDistNext = 0
+        self.nTBTTurnTypeNext = -1
+        self.szTBTMainTextNext = ""
+        self.nGoPosDist = 0
+        self.nGoPosTime = 0
+        self.xTurnInfo = -1
+        self.xDistToTurn = 0
+        self.xTurnInfoNext = -1
+        self.xDistToTurnNext = 0
+        self.navType, self.navModifier = "invalid", ""
+        self.navTypeNext, self.navModifierNext = "invalid", ""
+      else:
+        self.tbt_only_mode = True
+        self.active_sdi_count = self.active_sdi_count_max
+        self.nTBTDist = _i(json.get("nTBTDist"), 0)
+        self.nTBTTurnType = _i(json.get("nTBTTurnType"), -1)
+        self.szTBTMainText = _s(json.get("szTBTMainText"))
+        self.szNearDirName = _s(json.get("szNearDirName"))
+        self.szFarDirName = _s(json.get("szFarDirName"))
+        self.nTBTDistNext = _i(json.get("nTBTDistNext"), 0)
+        self.nTBTTurnTypeNext = _i(json.get("nTBTTurnTypeNext"), -1)
+        self.szTBTMainTextNext = _s(json.get("szTBTMainTextNext"))
+        self.nGoPosDist = _i(json.get("nGoPosDist"), 0)
+        self.nGoPosTime = _i(json.get("nGoPosTime"), 0)
+        self._update_tbt()
+    elif "nRoadLimitSpeed" in json:
       #print(json)
+      self.tbt_only_mode = False
       self.active_sdi_count = self.active_sdi_count_max
       ### roadLimitSpeed
       nRoadLimitSpeed = int(json.get("nRoadLimitSpeed", 20))

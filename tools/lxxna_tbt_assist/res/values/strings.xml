@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LXXNA TBT Assist</string>
+    <string name="accessibility_label">LXXNA TBT 화면 보조</string>
+    <string name="accessibility_desc">티맵 또는 네이버지도가 화면에 표시될 때 상단 회전 안내(TBT) 텍스트만 읽어 로컬 와이파이의 openpilot(comma) 기기로 전송합니다.</string>
+    <string name="notif_channel_name">LXXNA 연결 서비스</string>
+    <string name="notif_channel_desc">티맵/네이버지도 TBT 및 음악 정보를 comma로 전송하는 백그라운드 상태 알림</string>
+</resources>

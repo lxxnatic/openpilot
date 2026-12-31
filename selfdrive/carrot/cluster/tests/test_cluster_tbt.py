@@ -289,3 +289,191 @@ def test_draw_layout3_tbt_geometry_and_gating(monkeypatch, ar_navi_mode, tbt_mod
     assert any(xs[-1] - xs[0] >= 700.0 and ys[-1] == pytest.approx(480.0) for xs, ys in recorded["grid"])
     assert any("도착 " in item[0] for item in recorded["text"])
     assert any(item[0] == "09:15" for item in recorded["text"])
+
+
+def _load_carrot_serv(monkeypatch):
+  """Import CarrotServ cleanly in VM where cereal/params_pyx native extensions may be absent."""
+  if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+  class _FakeMsg:
+    def __init__(self, kind):
+      self.valid = False
+      if kind == "carrotMan":
+        self.carrotMan = types.SimpleNamespace()
+      elif kind == "navInstructionCarrot":
+        self.navInstructionCarrot = types.SimpleNamespace()
+
+  class _FakeParams:
+    def __init__(self, *args, **kwargs):
+      pass
+
+    def get_int(self, key):
+      return 0
+
+    def get_float(self, key):
+      return 0.0
+
+    def get_bool(self, key):
+      return False
+
+    def get(self, key):
+      return "0"
+
+  fake_cereal = types.ModuleType("cereal")
+  fake_cereal.log = types.SimpleNamespace()
+  fake_msg = types.ModuleType("cereal.messaging")
+  fake_msg.new_message = _FakeMsg
+  monkeypatch.setitem(sys.modules, "cereal", fake_cereal)
+  monkeypatch.setitem(sys.modules, "cereal.messaging", fake_msg)
+
+  fake_params = types.ModuleType("openpilot.common.params")
+  fake_params.Params = _FakeParams
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", fake_params)
+
+  fake_rt = types.ModuleType("openpilot.common.realtime")
+  fake_rt.Ratekeeper = object
+  monkeypatch.setitem(sys.modules, "openpilot.common.realtime", fake_rt)
+
+  fake_filt = types.ModuleType("openpilot.common.filter_simple")
+  fake_filt.MyMovingAverage = lambda *a, **k: types.SimpleNamespace(x=0.0, process=lambda v: v)
+  monkeypatch.setitem(sys.modules, "openpilot.common.filter_simple", fake_filt)
+
+  fake_hw = types.ModuleType("openpilot.system.hardware")
+  fake_hw.PC = True
+  fake_hw.TICI = False
+  monkeypatch.setitem(sys.modules, "openpilot.system.hardware", fake_hw)
+
+  fake_navd = types.ModuleType("openpilot.selfdrive.navd.helpers")
+  fake_navd.Coordinate = object
+  monkeypatch.setitem(sys.modules, "openpilot.selfdrive.navd.helpers", fake_navd)
+
+  fake_gps = types.ModuleType("openpilot.common.gps")
+  fake_gps.get_gps_location_service = lambda *a, **k: "gpsLocationExternal"
+  monkeypatch.setitem(sys.modules, "openpilot.common.gps", fake_gps)
+
+  sys.modules.pop("openpilot.selfdrive.carrot.carrot_serv", None)
+  import openpilot.selfdrive.carrot.carrot_serv as carrot_serv_mod
+  return carrot_serv_mod.CarrotServ
+
+
+def test_carrot_serv_tbt_only_updates_and_preserves_speed_safety(monkeypatch):
+  CarrotServ = _load_carrot_serv(monkeypatch)
+  serv = CarrotServ()
+  serv.autoRoadSpeedLimitOffset = 0  # would clamp to 30 km/h if tbt_only_mode didn't guard it
+  serv.is_metric = True
+  serv.update_params = lambda: None
+  serv._update_gps = lambda *a, **k: 0.0
+  serv._update_cmd = lambda: None
+  serv.update_nav_instruction = lambda sm: None
+
+  # Send tbtOnly payload without nRoadLimitSpeed; next turn dist < first turn dist on purpose.
+  serv.update({
+    "tbtOnly": True,
+    "tbtActive": True,
+    "nTBTTurnType": 13,
+    "nTBTDist": 400,
+    "szTBTMainText": "테헤란로",
+    "szNearDirName": "우회전",
+    "nTBTTurnTypeNext": 12,
+    "nTBTDistNext": 200,
+    "nGoPosDist": 12400,
+    "nGoPosTime": 900,
+  })
+  assert serv.tbt_only_mode is True
+  assert serv.active_sdi_count == serv.active_sdi_count_max
+  assert serv.xTurnInfo == 2
+  assert serv.xDistToTurn == 400
+  assert serv.szTBTMainText == "테헤란로"
+  assert serv.szNearDirName == "우회전"
+  assert serv.nTBTTurnTypeNext == 12
+  assert serv.nTBTDistNext == 200
+  assert serv.nGoPosDist == 12400
+  assert serv.nGoPosTime == 900
+
+  sent = {}
+  fake_pm = types.SimpleNamespace(send=lambda name, msg: sent.__setitem__(name, msg))
+  fake_cs = types.SimpleNamespace(
+    vEgo=20.0,
+    speedLimit=80.0,
+    speedLimitDistance=0.0,
+    steeringPressed=False,
+    steeringTorque=0.0,
+    gasPressed=False,
+    brakePressed=False,
+  )
+  fake_sd = types.SimpleNamespace(distanceTraveled=0.0)
+  fake_model = types.SimpleNamespace(meta=types.SimpleNamespace(modelTurnSpeed=250.0))
+
+  class _SM:
+    alive = {"carState": True, "selfdriveState": True}
+
+    def __getitem__(self, key):
+      return {"carState": fake_cs, "selfdriveState": fake_sd, "modelV2": fake_model}[key]
+
+  serv.update_navi("192.168.43.2", _SM(), fake_pm, 250, [], [], 250, "gpsLocationExternal")
+  # Stock HDA speedLimit (80) preserved and default 30 km/h limit did NOT clamp desiredSpeed!
+  assert serv.nRoadLimitSpeed == 80.0
+  assert sent["carrotMan"].carrotMan.desiredSpeed > 30
+  assert sent["carrotMan"].carrotMan.xTurnInfo == 2
+  assert sent["carrotMan"].carrotMan.xDistToTurn == 400
+  assert len(sent["navInstructionCarrot"].navInstructionCarrot.allManeuvers) == 2
+
+  # Straight turn (51 -> xTurnInfo=0) also updates xDistToTurn.
+  serv.update({"tbtOnly": True, "tbtActive": True, "nTBTTurnType": 51, "nTBTDist": 600})
+  assert serv.xTurnInfo == 0 and serv.xDistToTurn == 600
+
+  # Clear packet disables tbt_only_mode and wipes TBT fields cleanly.
+  serv.update({"tbtOnly": True, "tbtActive": False})
+  assert serv.tbt_only_mode is False
+  assert serv.active_sdi_count == 0
+  assert serv.xTurnInfo == -1 and serv.xDistToTurn == 0
+  assert serv.szTBTMainText == "" and serv.nGoPosDist == 0 and serv.nGoPosTime == 0
+
+
+def test_phone_media_normalizes_lxxna_android_payload(monkeypatch):
+  if "aiohttp" not in sys.modules:
+    fake_aiohttp = types.ModuleType("aiohttp")
+    fake_aiohttp.web = types.SimpleNamespace(Request=object, Response=object, Application=object,
+                                             RouteTableDef=object, WebSocketResponse=object, json_response=lambda *a, **k: None)
+    fake_aiohttp.WSMsgType = types.SimpleNamespace(TEXT=1, BINARY=2, CLOSE=8, ERROR=258)
+    monkeypatch.setitem(sys.modules, "aiohttp", fake_aiohttp)
+  import importlib.util
+  pm_path = ROOT / "selfdrive" / "carrot" / "server" / "features" / "phone_media.py"
+  # Register lightweight package parent so relative import ..config resolves cleanly.
+  cfg_path = ROOT / "selfdrive" / "carrot" / "server" / "config.py"
+  cfg_spec = importlib.util.spec_from_file_location("_lxxna_srv.config", cfg_path)
+  cfg_mod = importlib.util.module_from_spec(cfg_spec)
+  cfg_spec.loader.exec_module(cfg_mod)
+  pkg_srv = types.ModuleType("_lxxna_srv")
+  pkg_srv.__path__ = [str(ROOT / "selfdrive" / "carrot" / "server")]
+  pkg_feat = types.ModuleType("_lxxna_srv.features")
+  pkg_feat.__path__ = [str(ROOT / "selfdrive" / "carrot" / "server" / "features")]
+  monkeypatch.setitem(sys.modules, "_lxxna_srv", pkg_srv)
+  monkeypatch.setitem(sys.modules, "_lxxna_srv.config", cfg_mod)
+  monkeypatch.setitem(sys.modules, "_lxxna_srv.features", pkg_feat)
+  pm_spec = importlib.util.spec_from_file_location("_lxxna_srv.features.phone_media", pm_path)
+  pm_mod = importlib.util.module_from_spec(pm_spec)
+  pm_spec.loader.exec_module(pm_mod)
+  _normalize_phone_media = pm_mod._normalize_phone_media
+  payload = {
+    "title": '밤양갱 "Live"',
+    "artist": "비비 (BIBI)",
+    "package": "com.melon.app",
+    "isPlaying": True,
+    "durationMs": 185000,
+    "positionMs": 42000,
+    "artBase64": "AAAA",
+    "artMime": "image/jpeg",
+    "artHash": "abc123",
+    "artSource": "metadata.album_art",
+    "updatedAtMs": 1700000000000,
+  }
+  norm = _normalize_phone_media(payload)
+  assert norm["title"] == '밤양갱 "Live"'
+  assert norm["artist"] == "비비 (BIBI)"
+  assert norm["package"] == "com.melon.app"
+  assert norm["isPlaying"] is True
+  assert norm["artBase64"] == "AAAA"
+  assert norm["artHash"] == "abc123"
+
