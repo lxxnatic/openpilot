@@ -7,7 +7,6 @@ from typing import Optional
 from openpilot.common.constants import CV
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
-from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
@@ -298,40 +297,20 @@ class HudRenderer(Widget):
     return lxxnatic_hud
 
   def draw_egpu_status(self, rect: rl.Rectangle) -> None:
-    """External accelerator status badge.
+    """Draw a single unified external accelerator pill (eGPU or jetSON) across all comma 4 modes.
 
-    NewUi 2-4 (clock/robot faces) keep the top-right eGPU badge (drawn before alerts).
-    NewUi 0/1 (LXXNATIC UI) draw a single mutually-exclusive top-center eGPU/jetSON pill that yields to top alerts.
+    NewUi 0/1 (LXXNATIC UI) place the pill at top center; NewUi 2-4 (clock/robot faces)
+    place it in the top-right eGPU slot. Both yield to top alerts.
     """
-    if getattr(ui_state, "new_ui", False):
-      if ui_state.egpu_badge:
-        draw_jetlink_badge(ui_state.egpu_badge, rl.Rectangle(rect.x + rect.width - 24 - 160, rect.y + 12, 160, 34), 22)
+    if not getattr(self, "_can_draw_top_icons", True):
       return
-    if getattr(self, "_can_draw_top_icons", True):
-      self._lxxnatic().draw_ext_badge(rect)
+    align = "right" if getattr(ui_state, "new_ui", False) else "center"
+    self._lxxnatic().draw_ext_badge(rect, align=align)
 
   def draw_jetlink_status(self, rect: rl.Rectangle, alert=None) -> None:
-    if not getattr(ui_state, "new_ui", False):
-      # NewUi 0/1 (LXXNATIC UI) render the single external badge at top center inside draw_egpu_status.
-      self._lxxnatic().draw_ext_detail(rect, alert)
-      return
-    # NewUi 2 (clock) and 3/4 (robot face / robot_LXXNA): render after ordinary alerts without covering top-aligned text.
-    if alert is not None:
-      if alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full:
-        return
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 110, 90, 58),
-                        18, stacked=True)
-      return
-
-    # Keep the clock, traffic countdown and speed/gear panel unobstructed.
-    if ui_state.jetlink_detail:
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 114, 90, 42),
-                        13, stacked=True)
-      draw_jetlink_detail(ui_state.jetlink_detail, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 70, 90, 52),
-                         10, time.monotonic() - ui_state.jetlink_detail_since)
-    else:
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 76, 90, 58),
-                        18, stacked=True)
+    """Draw optional JetLink detail text beneath the unified external accelerator pill."""
+    align = "right" if getattr(ui_state, "new_ui", False) else "center"
+    self._lxxnatic().draw_ext_detail(rect, alert, align=align)
 
   def _draw_steering_wheel(self, rect: rl.Rectangle) -> None:
     self._lxxnatic().draw_wheel(rect, self)

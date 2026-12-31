@@ -205,6 +205,8 @@ def select_external_badge_with_source() -> tuple[tuple[str, str] | None, str | N
   if egpu and jetlink:
     if jetlink[1] in ("active", "error") and egpu[1] not in ("active", "error"):
       return jetlink, "jetlink"
+    if not getattr(ui_state, "usbgpu_active", False) and not getattr(ui_state, "usbgpu_present", False):
+      return jetlink, "jetlink"
     return egpu, "egpu"
   if egpu:
     return egpu, "egpu"
@@ -856,7 +858,7 @@ class LxxnaticHud:
       ex_dst = rl.Rectangle(ex_cx, cy, ex_w, ex_h)
       rl.draw_texture_pro(ex_txt, ex_src, ex_dst, rl.Vector2(ex_w * 0.5, ex_h * 0.5), 0.0, rl.WHITE)
 
-  def draw_ext_badge(self, rect: rl.Rectangle) -> rl.Rectangle | None:
+  def draw_ext_badge(self, rect: rl.Rectangle, *, align: str = "center") -> rl.Rectangle | None:
     lay = self._layout()
     status, _source = select_external_badge_with_source()
     if status is None:
@@ -866,22 +868,32 @@ class LxxnaticHud:
     if not text or border_col is None:
       return None
     text_col = COLOR_ERROR_TEXT if state == "error" else COLOR_TEXT
-    font_sz = lay.egpu_size
     pad_x = 12.0
-    max_bw = max(90.0, rect.width - lay.ext_max_bw_pad)
+    if align == "right":
+      font_sz = 22.0
+      bh = 34.0
+      max_bw = min(220.0, max(90.0, rect.width - 48.0))
+    else:
+      font_sz = lay.egpu_size
+      bh = lay.egpu_h
+      max_bw = max(90.0, rect.width - lay.ext_max_bw_pad)
     shown_text = self._fonts.elide(text, max_bw - pad_x * 2.0, font_sz, "semibold", 0.03)
     tw, _ = self._fonts.measure(shown_text, font_sz, "semibold", 0.03)
     bw = min(max_bw, tw + pad_x * 2.0)
-    bh = lay.egpu_h
-    cx = rect.x + rect.width * 0.5
-    cy = rect.y + lay.egpu_y
-    badge_rect = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
+    if align == "right":
+      badge_rect = rl.Rectangle(rect.x + rect.width - 24.0 - bw, rect.y + 12.0, bw, bh)
+      cx = badge_rect.x + bw * 0.5
+      cy = badge_rect.y + bh * 0.5
+    else:
+      cx = rect.x + rect.width * 0.5
+      cy = rect.y + lay.egpu_y
+      badge_rect = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
     rl.draw_rectangle_rounded(badge_rect, 1.0, 10, rl.Color(0, 0, 0, 202))
     rl.draw_rectangle_rounded_lines_ex(badge_rect, 1.0, 10, 1.8, border_col)
     self._fonts.draw_centered(shown_text, cx, cy + 0.3, font_sz, text_col, "semibold", 0.03, shadow=False)
     return badge_rect
 
-  def draw_ext_detail(self, rect: rl.Rectangle, alert=None) -> None:
+  def draw_ext_detail(self, rect: rl.Rectangle, alert=None, *, align: str = "center") -> None:
     if alert is not None:
       return
     detail = getattr(ui_state, "jetlink_detail", "")
@@ -891,9 +903,15 @@ class LxxnaticHud:
     if source != "jetlink":
       return
     lay = self._layout()
-    w = min(240.0, max(80.0, rect.width - 180.0))
-    h = 34.0
-    x = rect.x + (rect.width - w) * 0.5
-    y = rect.y + lay.egpu_y + lay.egpu_h * 0.5 + 4.0
+    if align == "right":
+      w = min(220.0, max(80.0, rect.width - 48.0))
+      h = 40.0
+      x = rect.x + rect.width - 24.0 - w
+      y = rect.y + 12.0 + 34.0 + 4.0
+    else:
+      w = min(240.0, max(80.0, rect.width - 180.0))
+      h = 40.0
+      x = rect.x + (rect.width - w) * 0.5
+      y = rect.y + lay.egpu_y + lay.egpu_h * 0.5 + 4.0
     since = getattr(ui_state, "jetlink_detail_since", 0.0)
-    draw_jetlink_detail(detail, rl.Rectangle(x, y, w, h), 10, time.monotonic() - since)
+    draw_jetlink_detail(detail, rl.Rectangle(x, y, w, h), 12, time.monotonic() - since)

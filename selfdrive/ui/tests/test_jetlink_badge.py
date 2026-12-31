@@ -161,10 +161,9 @@ def test_status_errors_clear_old_badge_without_crashing(ui, monkeypatch, error):
   assert ui.state.ui_state.jetlink_detail == ''
 
 
-@pytest.mark.parametrize('kind', ['wide', 'compact'])
 @pytest.mark.parametrize('detail', ['', 'Link: IPC disconnected'])
-def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
-  module = getattr(ui, kind)
+def test_wide_hud_draws_current_badge(ui, monkeypatch, detail):
+  module = ui.wide
   renderer = object.__new__(module.HudRenderer)
   renderer._can_draw_top_icons = True
   renderer.is_cruise_available = False
@@ -180,14 +179,8 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
   monkeypatch.setattr(module, 'draw_jetlink_detail', draw_detail)
   ui.state.ui_state.jetlink_badge = ('jetSON ERROR', 'error') if detail else ('jetSON READY', 'ready')
   ui.state.ui_state.jetlink_detail = detail
-  if kind == 'compact':
-    # Legacy stacked bottom-right layout belongs to NewUi 2/3 face modes.
-    ui.state.ui_state.new_ui = True
-    ui.state.ui_state.clock_ui = True
-  width, height = (2160, 1080) if kind == 'wide' else (476, 240)
+  width, height = 2160, 1080
   renderer._render(rl.Rectangle(30, 20, width, height))
-  if kind == 'compact':
-    renderer.draw_jetlink_status(rl.Rectangle(30, 20, width, height))
   assert draw.call_args.args[0] == ui.state.ui_state.jetlink_badge
   bounds = draw.call_args.args[1]
   assert 30 <= bounds.x < bounds.x + bounds.width <= 30 + width
@@ -197,54 +190,29 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
     detail_bounds = draw_detail.call_args.args[1]
     assert 30 <= detail_bounds.x < detail_bounds.x + detail_bounds.width <= 30 + width
     assert bounds.y + bounds.height <= detail_bounds.y < detail_bounds.y + detail_bounds.height <= 20 + height
-  if kind == 'compact':
-    assert draw.call_args.kwargs == {'stacked': True}
-    # The existing gear box ends at x + 373; the header/traffic row is above y + 100.
-    assert bounds.x >= 30 + 373 and bounds.y >= 20 + 100
-    draw.reset_mock()
-    draw_detail.reset_mock()
-    renderer.set_can_draw_top_icons(False)
-    renderer.draw_jetlink_status(rl.Rectangle(0, 0, width, height))
-    draw.assert_called_once()
 
 
-@pytest.mark.parametrize('status', [log.SelfdriveState.AlertStatus.normal,
-                                  log.SelfdriveState.AlertStatus.userPrompt,
-                                  log.SelfdriveState.AlertStatus.critical])
-@pytest.mark.parametrize('size', [log.SelfdriveState.AlertSize.small,
-                                log.SelfdriveState.AlertSize.mid,
-                                log.SelfdriveState.AlertSize.full])
-def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui, monkeypatch, status, size):
+@pytest.mark.parametrize('new_ui,expected_align', [(False, 'center'), (True, 'right')])
+def test_compact_hud_routes_unified_badge_and_detail(ui, new_ui, expected_align):
   renderer = object.__new__(ui.compact.HudRenderer)
-  draw, detail = Mock(), Mock()
-  monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
-  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', detail)
-  ui.state.ui_state.new_ui = True
-  ui.state.ui_state.clock_ui = True
-  ui.state.ui_state.jetlink_badge = ('jetSON READY', 'ready')
-  ui.state.ui_state.jetlink_detail = 'Connection details'
-  renderer.draw_jetlink_status(rl.Rectangle(30, 20, 476, 240), SimpleNamespace(status=status, size=size))
-  if status == log.SelfdriveState.AlertStatus.normal and size != log.SelfdriveState.AlertSize.full:
-    draw.assert_called_once()
-    bounds = draw.call_args.args[1]
-    assert 30 + 373 <= bounds.x < bounds.x + bounds.width <= 506
-    assert 20 + 120 <= bounds.y < bounds.y + bounds.height <= 260
-    assert draw.call_args.kwargs == {'stacked': True}
-  else:
-    draw.assert_not_called()
-  detail.assert_not_called()
-
-
-def test_lxxnatic_jetlink_detail_delegates_and_yields_to_alerts(ui, monkeypatch):
-  renderer = object.__new__(ui.compact.HudRenderer)
-  calls = []
-  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_detail=lambda rect, alert=None: calls.append((rect, alert)))
-  ui.state.ui_state.new_ui = False
+  renderer._can_draw_top_icons = True
+  badge_calls, detail_calls = [], []
+  renderer._lxxnatic_hud = SimpleNamespace(
+    draw_ext_badge=lambda rect, *, align='center': badge_calls.append((rect, align)),
+    draw_ext_detail=lambda rect, alert=None, *, align='center': detail_calls.append((rect, alert, align)),
+  )
+  ui.state.ui_state.new_ui = new_ui
   rect = rl.Rectangle(0, 0, 536, 240)
   alert = SimpleNamespace(status=log.SelfdriveState.AlertStatus.normal, size=log.SelfdriveState.AlertSize.small)
+  renderer.draw_egpu_status(rect)
   renderer.draw_jetlink_status(rect, None)
   renderer.draw_jetlink_status(rect, alert)
-  assert calls == [(rect, None), (rect, alert)]
+  assert badge_calls == [(rect, expected_align)]
+  assert detail_calls == [(rect, None, expected_align), (rect, alert, expected_align)]
+  badge_calls.clear()
+  renderer.set_can_draw_top_icons(False)
+  renderer.draw_egpu_status(rect)
+  assert badge_calls == []
 
 
 def test_compact_status_is_drawn_after_alert_in_real_view():

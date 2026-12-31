@@ -478,3 +478,136 @@ def test_alert_renderer_lane_change_icon_side(monkeypatch):
   assert layout.icon.texture is renderer._txt_turn_signal_right
 
 
+def test_unified_ext_badge_same_slot_and_style_for_egpu_and_jetson(lxxnatic_env):
+  env = lxxnatic_env
+  for layout_id, expected_h, expected_y, expected_fs in ((1, 34.0, 22.0, 22.0), (2, 37.0, 23.0, 25.0)):
+    env.ui.lxxnatic_ui_layout = layout_id
+    rects = {}
+    for label, egpu, jetlink in (
+      ("egpu", ("eGPU", "active"), None),
+      ("jetson_active", None, ("jetSON", "active")),
+      ("jetson_ready", None, ("jetSON READY", "ready")),
+    ):
+      env.calls.clear()
+      env.ui.egpu_badge = egpu
+      env.ui.jetlink_badge = jetlink
+      r = env.hud_renderer.draw_ext_badge(env.rect, align="center")
+      assert r is not None
+      assert r.height == pytest.approx(expected_h)
+      assert (r.y + r.height * 0.5) == pytest.approx(expected_y)
+      assert (r.x + r.width * 0.5) == pytest.approx(268.0)
+      boxes = _main_text_boxes(env.calls)
+      expected_text = (egpu or jetlink)[0]
+      assert expected_text in boxes
+      assert boxes[expected_text][4] == pytest.approx(expected_fs)
+      rects[label] = r
+      pill_draws = [c for c in env.calls if c[0] == "draw_rectangle_rounded_lines_ex"]
+      assert len(pill_draws) == 1 and pill_draws[0][2] == pytest.approx(1.0) and pill_draws[0][4] == pytest.approx(1.8)
+    assert rects["egpu"].y == pytest.approx(rects["jetson_active"].y) == pytest.approx(rects["jetson_ready"].y)
+    assert rects["egpu"].height == pytest.approx(rects["jetson_active"].height) == pytest.approx(rects["jetson_ready"].height)
+
+
+def test_unified_ext_badge_right_aligned_for_face_modes_and_detail(lxxnatic_env):
+  env = lxxnatic_env
+  env.ui.lxxnatic_ui_layout = 1
+  for egpu, jetlink, expected_text in (
+    (("eGPU", "active"), None, "eGPU"),
+    (None, ("jetSON READY", "ready"), "jetSON READY"),
+    (None, ("jetSON", "active"), "jetSON"),
+  ):
+    env.calls.clear()
+    env.ui.egpu_badge = egpu
+    env.ui.jetlink_badge = jetlink
+    r = env.hud_renderer.draw_ext_badge(env.rect, align="right")
+    assert r is not None
+    assert (r.x + r.width) == pytest.approx(536.0 - 24.0)
+    assert r.y == pytest.approx(12.0)
+    assert r.height == pytest.approx(34.0)
+    boxes = _main_text_boxes(env.calls)
+    assert boxes[expected_text][4] == pytest.approx(22.0)
+    pill_draws = [c for c in env.calls if c[0] == "draw_rectangle_rounded_lines_ex"]
+    assert len(pill_draws) == 1 and pill_draws[0][2] == pytest.approx(1.0) and pill_draws[0][4] == pytest.approx(1.8)
+
+  # Detail appears right-aligned directly below the top-right pill only when alert is None and source is jetlink.
+  env.calls.clear()
+  env.ui.egpu_badge = None
+  env.ui.jetlink_badge = ("jetSON ERR", "error")
+  env.ui.jetlink_detail = "USB disconnected"
+  env.ui.jetlink_detail_since = 0.0
+  env.hud_renderer.draw_ext_detail(env.rect, None, align="right")
+  detail_calls = [c for c in env.calls if c[0] == "jetlink_detail"]
+  assert len(detail_calls) == 1
+  _tag, text, drect, fs, _elapsed = detail_calls[0]
+  assert text == "USB disconnected" and fs == 12
+  assert (drect.x + drect.width) == pytest.approx(536.0 - 24.0)
+  assert drect.y == pytest.approx(50.0)
+  assert drect.height == pytest.approx(40.0)
+
+  env.calls.clear()
+  env.hud_renderer.draw_ext_detail(env.rect, NS(status=0), align="right")
+  assert [c for c in env.calls if c[0] == "jetlink_detail"] == []
+
+
+def test_select_external_badge_prefers_live_jetson_over_stale_egpu(lxxnatic_env):
+  env = lxxnatic_env
+  env.ui.egpu_badge = ("eGPU ERROR", "error")
+  env.ui.jetlink_badge = ("jetSON READY", "ready")
+  env.ui.usbgpu_active = False
+  env.ui.usbgpu_present = False
+  assert env.module.select_external_badge_with_source() == (("jetSON READY", "ready"), "jetlink")
+
+  env.ui.usbgpu_active = True
+  assert env.module.select_external_badge_with_source() == (("eGPU ERROR", "error"), "egpu")
+
+  env.ui.usbgpu_active = False
+  env.ui.usbgpu_present = True
+  assert env.module.select_external_badge_with_source() == (("eGPU ERROR", "error"), "egpu")
+
+
+def test_compact_hud_renderer_routes_unified_badge_and_detail(monkeypatch):
+  calls = []
+  rl = _make_rl_stub(calls)
+  ui = NS(new_ui=False, egpu_badge=None, jetlink_badge=("jetSON READY", "ready"), jetlink_detail="Fetching")
+  class DummyWidget:
+    pass
+  for name, mod in {
+    "pyray": rl,
+    "numpy": NS(),
+    "cereal": NS(log=NS(OnroadEvent=NS(EventName=NS()), SelfdriveState=NS(AlertStatus=NS(normal=0), AlertSize=NS(full=3)))),
+    "opendbc.car": NS(ACCELERATION_DUE_TO_GRAVITY=9.81),
+    "openpilot.common.constants": NS(CV=NS(MS_TO_KPH=3.6, MS_TO_MPH=2.237)),
+    "openpilot.common.filter_simple": NS(FirstOrderFilter=object),
+    "openpilot.common.params": NS(Params=object),
+    "openpilot.selfdrive.ui.mici.onroad": NS(blend_colors=lambda *a: None),
+    "openpilot.selfdrive.ui.ui_state": NS(ui_state=ui, UIStatus=NS()),
+    "openpilot.system.ui.lib.application": NS(gui_app=NS(), FontWeight=NS(BOLD="b", MEDIUM="m", SEMI_BOLD="sb", DISPLAY="d")),
+    "openpilot.system.ui.lib.multilang": NS(tr=lambda s: s),
+    "openpilot.system.ui.lib.text_measure": NS(measure_text_cached=_approx_measure),
+    "openpilot.system.ui.lib.text_draw": NS(draw_text_ui_style=lambda *a, **kw: None),
+    "openpilot.system.ui.widgets": NS(Widget=DummyWidget),
+  }.items():
+    monkeypatch.setitem(sys.modules, name, mod)
+  spec = importlib.util.spec_from_file_location("_compact_hud_unified_test", ONROAD / "hud_renderer.py")
+  module = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(module)
+  renderer = object.__new__(module.HudRenderer)
+  renderer._can_draw_top_icons = True
+  renderer._lxxnatic_hud = NS(
+    draw_ext_badge=lambda r, *, align="center": calls.append(("badge", r, align)),
+    draw_ext_detail=lambda r, alert=None, *, align="center": calls.append(("detail", r, alert, align)),
+  )
+  rect = Rect(0, 0, 536, 240)
+  for new_ui, expected_align in ((False, "center"), (True, "right")):
+    calls.clear()
+    ui.new_ui = new_ui
+    renderer.draw_egpu_status(rect)
+    renderer.draw_jetlink_status(rect, None)
+    assert calls == [("badge", rect, expected_align), ("detail", rect, None, expected_align)]
+    calls.clear()
+    renderer._can_draw_top_icons = False
+    renderer.draw_egpu_status(rect)
+    assert calls == []
+    renderer._can_draw_top_icons = True
+
+
+

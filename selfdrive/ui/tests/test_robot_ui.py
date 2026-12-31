@@ -105,16 +105,17 @@ def test_only_the_robot_face_hides_the_alerts_it_reacts_to(ui, monkeypatch, mode
       assert renderer._prev_alert is None                    # nothing lingers over the face either
 
 
-def test_compact_hud_draws_only_the_egpu_badge_over_the_face(ui, monkeypatch):
+def test_compact_hud_draws_only_the_ext_badge_over_the_face(ui, monkeypatch):
   import pyray as rl
   from openpilot.selfdrive.ui.tests.test_egpu_badge import hud
-  renderer, calls = hud(ui, 'compact', monkeypatch)
+  renderer, _ = hud(ui, 'compact', monkeypatch)
+  drawn = []
+  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_badge=lambda rect, *, align='center': drawn.append((rect, align)))
   ui.state.ui_state.new_ui = True
-  ui.state.ui_state.egpu_badge = ('eGPU', 'active')
-  renderer.draw_egpu_status(rl.Rectangle(0, 0, 536, 240))  # full width: no status rail under the face
-  ((status, bounds, font_size),) = calls
-  assert status == ('eGPU', 'active') and font_size == 22
-  assert bounds.x + bounds.width == 536 - 24 and bounds.y == 12
+  ui.state.ui_state.jetlink_badge = ('jetSON READY', 'ready')
+  rect = rl.Rectangle(0, 0, 536, 240)
+  renderer.draw_egpu_status(rect)  # full width: no status rail under the face
+  assert drawn == [(rect, 'right')]
   renderer._draw_set_speed.assert_not_called()
   renderer._draw_steering_wheel.assert_not_called()
 
@@ -235,25 +236,26 @@ def test_carrot_ui_is_unchanged_and_offroad_shows_no_face(road_view):
     road_view.state.started = True
 
 
-def test_jetson_badge_routes_face_modes_bottom_right_and_lxxnatic_modes_to_ext_detail(ui, monkeypatch):
+def test_jetson_badge_routes_unified_detail_for_all_new_ui_modes(ui, monkeypatch):
   import pyray as rl
   from openpilot.selfdrive.ui.tests.test_egpu_badge import hud
   renderer, calls = hud(ui, 'compact', monkeypatch)
   state = ui.state.ui_state
   state.jetlink_badge, state.jetlink_detail = ('jetSON READY', 'ready'), ''
   ext_calls = []
-  renderer._lxxnatic = lambda: NS(draw_ext_detail=lambda rect, alert: ext_calls.append((rect.width, alert)))
+  renderer._lxxnatic = lambda: NS(draw_ext_detail=lambda rect, alert, *, align='center': ext_calls.append((rect.width, alert, align)))
   for mode in (0, 1):
     state.new_ui, state.clock_ui, state.robot_ui = False, False, False
     state.lxxnatic_ui_layout = 2 if mode == 1 else 1
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
     assert calls == []
-  assert ext_calls == [(536, None), (536, None)]
-  for face in ('clock_ui', 'robot_ui'):                      # modes 2, 3, 4 keep the bottom-right place
-    calls.clear()
+  assert ext_calls == [(536, None, 'center'), (536, None, 'center')]
+  ext_calls.clear()
+  for face in ('clock_ui', 'robot_ui'):
     state.new_ui, state.clock_ui, state.robot_ui = True, face == 'clock_ui', face == 'robot_ui'
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, 536, 240))
-    assert calls[0][1].y >= 240 - 110
+    assert calls == []
+  assert ext_calls == [(536, None, 'right'), (536, None, 'right')]
 
 
 def test_new_ui_0_to_4_is_registered_and_lxxnatic_ui_layout_removed():

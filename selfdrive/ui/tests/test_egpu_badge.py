@@ -128,8 +128,10 @@ def hud(ui, kind, monkeypatch):
       return None
     width = 200  # right-aligned within bounds, as draw_jetlink_badge does
     return rl.Rectangle(bounds.x + bounds.width - width, bounds.y, width, bounds.height)
-  monkeypatch.setattr(module, 'draw_jetlink_badge', draw)
-  monkeypatch.setattr(module, 'draw_jetlink_detail', Mock())
+  if hasattr(module, 'draw_jetlink_badge'):
+    monkeypatch.setattr(module, 'draw_jetlink_badge', draw)
+  if hasattr(module, 'draw_jetlink_detail'):
+    monkeypatch.setattr(module, 'draw_jetlink_detail', Mock())
   return renderer, calls
 
 
@@ -158,32 +160,32 @@ def test_wide_hud_without_egpu_keeps_the_jetson_badge_where_it_was(ui, monkeypat
   assert calls[0][1].x + calls[0][1].width == button_x - 24
 
 
-def test_compact_hud_draws_egpu_at_the_top_right(ui, monkeypatch):
+def test_compact_hud_draws_unified_badge_at_the_top_right(ui, monkeypatch):
   import pyray as rl
-  renderer, calls = hud(ui, 'compact', monkeypatch)
+  renderer, _ = hud(ui, 'compact', monkeypatch)
+  drawn = []
+  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_badge=lambda rect, *, align='center': drawn.append((rect, align)))
   ui.state.ui_state.new_ui = True
   ui.state.ui_state.egpu_badge = ('eGPU ERROR', 'error')
-  renderer.draw_egpu_status(rl.Rectangle(30, 20, 476, 240))
-  ((status, bounds, font_size),) = calls
-  assert status == ('eGPU ERROR', 'error') and font_size == 22
-  assert bounds.x + bounds.width == 30 + 476 - 24 and bounds.y == 20 + 12
-  assert bounds.y + bounds.height <= 20 + 100  # stays above the bottom-right Jetson column
-  calls.clear()
-  ui.state.ui_state.egpu_badge = None
-  renderer.draw_egpu_status(rl.Rectangle(30, 20, 476, 240))
-  assert calls == []
+  rect = rl.Rectangle(30, 20, 476, 240)
+  renderer.draw_egpu_status(rect)
+  assert drawn == [(rect, 'right')]
+  drawn.clear()
+  renderer._can_draw_top_icons = False
+  renderer.draw_egpu_status(rect)
+  assert drawn == []
 
 
 def test_lxxnatic_hud_draws_single_top_center_badge(ui, monkeypatch):
   import pyray as rl
   renderer, _ = hud(ui, 'compact', monkeypatch)
   drawn = []
-  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_badge=lambda rect: drawn.append(rect))
+  renderer._lxxnatic_hud = SimpleNamespace(draw_ext_badge=lambda rect, *, align='center': drawn.append((rect, align)))
   ui.state.ui_state.new_ui = False
   ui.state.ui_state.egpu_badge = ('eGPU', 'active')
   rect = rl.Rectangle(0, 0, 536, 240)
   renderer.draw_egpu_status(rect)
-  assert drawn == [rect]
+  assert drawn == [(rect, 'center')]
   drawn.clear()
   renderer._can_draw_top_icons = False
   renderer.draw_egpu_status(rect)

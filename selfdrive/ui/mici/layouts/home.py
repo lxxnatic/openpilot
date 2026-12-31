@@ -86,8 +86,10 @@ def select_external_badge() -> tuple[str, str] | None:
   egpu = ui_state.egpu_badge
   jetlink = ui_state.jetlink_badge
   if egpu and jetlink:
-    # eGPU and Jetson are normally mutually exclusive; if both ever report, prefer active/error.
+    # eGPU and Jetson are normally mutually exclusive; if both ever report, prefer active/error or live device.
     if jetlink[1] in ("active", "error") and egpu[1] not in ("active", "error"):
+      return jetlink
+    if not getattr(ui_state, "usbgpu_active", False) and not getattr(ui_state, "usbgpu_present", False):
       return jetlink
     return egpu
   return egpu or jetlink

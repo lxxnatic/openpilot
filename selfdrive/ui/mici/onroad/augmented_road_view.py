@@ -262,7 +262,7 @@ class AugmentedRoadView(CameraView):
                                                alert_to_render.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
     # TODO: have alert renderer draw offroad mici label below
     if face_ui:
-      # The eGPU state stays visible over the clock and the face; the rest of the HUD is replaced by them.
+      # The unified eGPU/Jetson pill stays visible over the clock and the face; the rest of the HUD is replaced by them.
       self._hud_renderer.draw_egpu_status(self._content_rect)
     else:
       self._hud_renderer.render(self._content_rect)
