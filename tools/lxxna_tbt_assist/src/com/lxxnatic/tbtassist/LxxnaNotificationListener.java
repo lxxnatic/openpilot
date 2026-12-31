@@ -7,6 +7,9 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
@@ -15,6 +18,7 @@ import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,28 +44,39 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class LxxnaNotificationListener extends NotificationListenerService {
-    private static final int ART_MAX_DIM = 384;
-    private static final int ART_JPEG_QUALITY = 84;
+    private static final int ART_MAX_DIM = 320;
+    private static final int ART_JPEG_QUALITY = 82;
+    private static final int ART_CACHE_MAX = 12;
+    private static final long[] ART_RETRY_DELAYS_MS = {450L, 1400L, 3000L};
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor();
     private final Map<String, MediaController> trackedControllers = new ConcurrentHashMap<>();
     private final Map<String, MediaController.Callback> trackedCallbacks = new ConcurrentHashMap<>();
+    private final Map<String, ArtResult> artCache = new LinkedHashMap<String, ArtResult>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ArtResult> eldest) {
+            return size() > ART_CACHE_MAX;
+        }
+    };
 
     private MediaSessionManager sessionManager;
-    private List<MediaController> activeControllers = new ArrayList<>();
-    private String lastArtHash = "";
-    private String lastArtBase64 = "";
-    private String lastArtTrackKey = "";
-    private Bitmap lastArtPreview = null;
+    private volatile List<MediaController> activeControllers = new ArrayList<>();
+    private volatile String lastSelectedMediaPkg = "";
+    private volatile String pendingRetryTrackKey = "";
+    private volatile String lastArtError = "";
+    private long lastUnknownNavDiagMs = 0L;
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
             controllers -> {
@@ -80,12 +95,14 @@ public class LxxnaNotificationListener extends NotificationListenerService {
 
     @Override
     public void onListenerDisconnected() {
+        pendingRetryTrackKey = "";
         detachMediaSessions();
         super.onListenerDisconnected();
     }
 
     @Override
     public void onDestroy() {
+        pendingRetryTrackKey = "";
         detachMediaSessions();
         mediaExecutor.shutdownNow();
         super.onDestroy();
@@ -102,7 +119,18 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             parseNavNotification(app, sbn);
             return;
         }
-        if (sbn.getNotification() != null && isMediaNotification(sbn.getNotification())) {
+        if (pkg != null) {
+            String pkgLow = pkg.toLowerCase(Locale.ROOT);
+            if (pkgLow.contains("tmap") || pkgLow.contains("nmap") || pkgLow.contains("naver")) {
+                long now = System.currentTimeMillis();
+                if (now - lastUnknownNavDiagMs >= 3000L) {
+                    lastUnknownNavDiagMs = now;
+                    BridgeStateStore.get().setNotifDiag("미등록 내비 유사 패키지 감지: " + pkg);
+                }
+            }
+        }
+        Notification n = sbn.getNotification();
+        if (n != null && (isMediaNotification(n) || (pkg != null && pkg.equals(lastSelectedMediaPkg)))) {
             mediaExecutor.execute(this::refreshActiveMedia);
         }
     }
@@ -164,10 +192,56 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         extractRemoteViews(sbn.getPackageName(), notification.contentView, hints);
         extractRemoteViews(sbn.getPackageName(), notification.bigContentView, hints);
         extractRemoteViews(sbn.getPackageName(), notification.headsUpContentView, hints);
+        if (notification.contentView == null && hints.isEmpty()) {
+            recoverRemoteViews(sbn.getPackageName(), notification, hints);
+        }
 
-        TbtSnapshot parsed = NavTextParser.parseNotification(
+        NavTextParser.ParseResult res = NavTextParser.parseNotificationWithDiag(
                 app, rawTexts, hints, System.currentTimeMillis(), Calendar.getInstance());
-        if (parsed != null && parsed.hasGuidanceSignal()) {
+        TbtSnapshot parsed = res.snapshot;
+        boolean hasSignal = parsed != null && parsed.hasGuidanceSignal();
+
+        StringBuilder diag = new StringBuilder();
+        diag.append(app.displayName).append(" (").append(sbn.getPackageName()).append(")")
+                .append(" ongoing=").append(sbn.isOngoing())
+                .append(" cat=").append(notification.category == null ? "-" : notification.category)
+                .append(" -> ").append(hasSignal ? parsed.rawSummary : "미인식(" + res.reason + ")");
+        if (!rawTexts.isEmpty()) {
+            diag.append("\nextras: ");
+            int limit = Math.min(rawTexts.size(), 6);
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) {
+                    diag.append(" | ");
+                }
+                diag.append('"').append(truncateDiag(rawTexts.get(i), 36)).append('"');
+            }
+        }
+        if (!hints.isEmpty()) {
+            diag.append("\nrviews(").append(hints.size()).append("): ");
+            int shown = 0;
+            for (ViewNodeHint h : hints) {
+                if (shown >= 6) {
+                    break;
+                }
+                if (h.text.isEmpty() && h.contentDescription.isEmpty()) {
+                    continue;
+                }
+                if (shown > 0) {
+                    diag.append(" | ");
+                }
+                if (!h.viewId.isEmpty()) {
+                    diag.append('[').append(h.viewId).append(']');
+                }
+                diag.append('"').append(truncateDiag(!h.text.isEmpty() ? h.text : h.contentDescription, 28)).append('"');
+                shown++;
+            }
+        }
+        if (rawTexts.isEmpty() && hints.isEmpty()) {
+            diag.append("\n(추출 가능한 텍스트 없음 — 내비 자체 화면/접근성 필요)");
+        }
+        BridgeStateStore.get().setNotifDiag(diag.toString());
+
+        if (hasSignal) {
             BridgeStateStore.get().updateTbt(parsed);
         }
     }
@@ -184,6 +258,21 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             walkView(root, out);
         } catch (Throwable ignored) {
             // OEM ROMs or custom RemoteViews may restrict cross-package inflation.
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void recoverRemoteViews(String pkg, Notification notification, List<ViewNodeHint> out) {
+        if (pkg == null || notification == null || Build.VERSION.SDK_INT < 24) {
+            return;
+        }
+        try {
+            Context pkgCtx = createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY);
+            Notification.Builder builder = Notification.Builder.recoverBuilder(pkgCtx, notification);
+            extractRemoteViews(pkg, builder.createContentView(), out);
+            extractRemoteViews(pkg, builder.createBigContentView(), out);
+        } catch (Throwable ignored) {
+            // Best-effort only; many OEMs block cross-package notification recovery.
         }
     }
 
@@ -247,7 +336,8 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             }
             ComponentName cn = new ComponentName(this, LxxnaNotificationListener.class);
             sessionManager.addOnActiveSessionsChangedListener(sessionsListener, cn, mainHandler);
-            activeControllers = sessionManager.getActiveSessions(cn);
+            List<MediaController> initial = sessionManager.getActiveSessions(cn);
+            activeControllers = initial == null ? new ArrayList<>() : new ArrayList<>(initial);
             syncControllerCallbacks();
             mediaExecutor.execute(this::refreshActiveMedia);
         } catch (SecurityException se) {
@@ -275,12 +365,13 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         }
         trackedControllers.clear();
         trackedCallbacks.clear();
-        activeControllers.clear();
+        activeControllers = new ArrayList<>();
     }
 
     private void syncControllerCallbacks() {
+        List<MediaController> snapshot = activeControllers;
         Map<String, MediaController> current = new ConcurrentHashMap<>();
-        for (MediaController c : activeControllers) {
+        for (MediaController c : snapshot) {
             String key = c.getPackageName() + ":" + c.getSessionToken().hashCode();
             current.put(key, c);
             if (!trackedControllers.containsKey(key)) {
@@ -323,6 +414,19 @@ public class LxxnaNotificationListener extends NotificationListenerService {
     }
 
     private void refreshActiveMedia() {
+        try {
+            if (sessionManager != null) {
+                ComponentName cn = new ComponentName(this, LxxnaNotificationListener.class);
+                List<MediaController> fresh = sessionManager.getActiveSessions(cn);
+                if (fresh != null) {
+                    activeControllers = new ArrayList<>(fresh);
+                    mainHandler.post(this::syncControllerCallbacks);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Keep existing activeControllers snapshot.
+        }
+
         MediaController selected = pickBestController(activeControllers);
         if (selected == null) {
             return;
@@ -332,6 +436,9 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             return;
         }
         String pkg = selected.getPackageName() == null ? "" : selected.getPackageName();
+        if (NavApp.fromPackage(pkg) == null) {
+            lastSelectedMediaPkg = pkg;
+        }
         String title = firstNonEmpty(
                 meta.getString(MediaMetadata.METADATA_KEY_TITLE),
                 meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -350,30 +457,57 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         long durationMs = Math.max(0L, meta.getLong(MediaMetadata.METADATA_KEY_DURATION));
         long positionMs = state != null ? Math.max(0L, state.getPosition()) : 0L;
 
-        String trackKey = pkg + "|" + title + "|" + artist;
+        String fullTrackKey = pkg + "|" + title + "|" + artist;
+        String titleTrackKey = title.isEmpty() ? "" : (pkg + "|" + title);
         String artBase64 = "";
         String artMime = "";
         String artHash = "";
         String artSource = "";
         Bitmap preview = null;
 
+        lastArtError = "";
         ArtResult art = extractAlbumArt(meta, pkg);
+        if (art != null) {
+            synchronized (artCache) {
+                artCache.put(fullTrackKey, art);
+                if (!titleTrackKey.isEmpty()) {
+                    artCache.put(titleTrackKey, art);
+                }
+            }
+            pendingRetryTrackKey = "";
+        } else {
+            ArtResult cached;
+            synchronized (artCache) {
+                cached = artCache.get(fullTrackKey);
+                if (cached == null && !titleTrackKey.isEmpty()) {
+                    cached = artCache.get(titleTrackKey);
+                }
+            }
+            if (cached != null) {
+                art = new ArtResult(cached.base64, cached.hash, "cached(" + cached.source + ")",
+                        cached.jpegBytes, cached.preview);
+            }
+        }
+
         if (art != null) {
             artBase64 = art.base64;
             artMime = "image/jpeg";
             artHash = art.hash;
             artSource = art.source;
             preview = art.preview;
-            lastArtHash = artHash;
-            lastArtBase64 = artBase64;
-            lastArtTrackKey = trackKey;
-            lastArtPreview = preview;
-        } else if (trackKey.equals(lastArtTrackKey) && !lastArtBase64.isEmpty()) {
-            artBase64 = lastArtBase64;
-            artMime = "image/jpeg";
-            artHash = lastArtHash;
-            artSource = "cached";
-            preview = lastArtPreview;
+            BridgeStateStore.get().setMediaDiag(
+                    pkg + " | " + truncateDiag(title, 28)
+                            + " | 추출 OK src=" + artSource
+                            + " jpeg=" + art.jpegBytes + "B b64=" + artBase64.length()
+            );
+        } else {
+            if (!title.isEmpty()) {
+                scheduleArtRetries(fullTrackKey);
+            }
+            BridgeStateStore.get().setMediaDiag(
+                    pkg + " | " + truncateDiag(title, 28)
+                            + " | 커버 없음 (" + (lastArtError.isEmpty() ? "no_source" : lastArtError) + ")"
+            );
         }
 
         MediaSnapshot snap = new MediaSnapshot(
@@ -383,13 +517,48 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         BridgeStateStore.get().updateMedia(snap, preview);
     }
 
+    private void scheduleArtRetries(final String trackKey) {
+        if (trackKey.equals(pendingRetryTrackKey)) {
+            return;
+        }
+        pendingRetryTrackKey = trackKey;
+        for (long delayMs : ART_RETRY_DELAYS_MS) {
+            mainHandler.postDelayed(() -> {
+                if (!trackKey.equals(pendingRetryTrackKey)) {
+                    return;
+                }
+                mediaExecutor.execute(() -> {
+                    if (trackKey.equals(pendingRetryTrackKey)) {
+                        refreshActiveMedia();
+                    }
+                });
+            }, delayMs);
+        }
+    }
+
+    private static boolean isActivePlayback(PlaybackState st) {
+        if (st == null) {
+            return false;
+        }
+        int s = st.getState();
+        return s == PlaybackState.STATE_PLAYING
+                || s == PlaybackState.STATE_BUFFERING
+                || s == PlaybackState.STATE_FAST_FORWARDING
+                || s == PlaybackState.STATE_REWINDING
+                || s == PlaybackState.STATE_CONNECTING;
+    }
+
     private MediaController pickBestController(List<MediaController> controllers) {
         if (controllers == null || controllers.isEmpty()) {
             return null;
         }
-        MediaController bestPlayingMusic = null;
-        MediaController bestMusic = null;
+        String stickyPkg = lastSelectedMediaPkg;
+        MediaController playingPreferred = null;
+        MediaController playingOther = null;
+        MediaController pausedPreferred = null;
+        MediaController pausedOther = null;
         MediaController fallbackPlaying = null;
+
         for (MediaController c : controllers) {
             if (c == null) {
                 continue;
@@ -402,24 +571,39 @@ public class LxxnaNotificationListener extends NotificationListenerService {
                 continue;
             }
             PlaybackState st = c.getPlaybackState();
-            boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
-            boolean isNavVoice = NavApp.fromPackage(c.getPackageName()) != null;
+            boolean active = isActivePlayback(st);
+            String pkg = c.getPackageName() == null ? "" : c.getPackageName();
+            boolean isNavVoice = NavApp.fromPackage(pkg) != null;
             if (!isNavVoice) {
-                if (playing && bestPlayingMusic == null) {
-                    bestPlayingMusic = c;
+                boolean isPreferred = !stickyPkg.isEmpty() && stickyPkg.equals(pkg);
+                if (active) {
+                    if (isPreferred && playingPreferred == null) {
+                        playingPreferred = c;
+                    } else if (playingOther == null) {
+                        playingOther = c;
+                    }
+                } else {
+                    if (isPreferred && pausedPreferred == null) {
+                        pausedPreferred = c;
+                    } else if (pausedOther == null) {
+                        pausedOther = c;
+                    }
                 }
-                if (bestMusic == null) {
-                    bestMusic = c;
-                }
-            } else if (playing && fallbackPlaying == null) {
+            } else if (active && fallbackPlaying == null) {
                 fallbackPlaying = c;
             }
         }
-        if (bestPlayingMusic != null) {
-            return bestPlayingMusic;
+        if (playingPreferred != null) {
+            return playingPreferred;
         }
-        if (bestMusic != null) {
-            return bestMusic;
+        if (playingOther != null) {
+            return playingOther;
+        }
+        if (pausedPreferred != null) {
+            return pausedPreferred;
+        }
+        if (pausedOther != null) {
+            return pausedOther;
         }
         return fallbackPlaying;
     }
@@ -428,78 +612,152 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         final String base64;
         final String hash;
         final String source;
+        final int jpegBytes;
         final Bitmap preview;
 
-        ArtResult(String base64, String hash, String source, Bitmap preview) {
+        ArtResult(String base64, String hash, String source, int jpegBytes, Bitmap preview) {
             this.base64 = base64;
             this.hash = hash;
             this.source = source;
+            this.jpegBytes = jpegBytes;
             this.preview = preview;
         }
     }
 
     private ArtResult extractAlbumArt(MediaMetadata meta, String pkg) {
-        Bitmap raw = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        Bitmap raw = safeGetBitmap(meta, MediaMetadata.METADATA_KEY_ALBUM_ART);
         String src = "metadata.album_art";
         if (raw == null) {
-            raw = meta.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            raw = safeGetBitmap(meta, MediaMetadata.METADATA_KEY_ART);
             src = "metadata.art";
         }
         if (raw == null) {
-            raw = meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            raw = safeGetBitmap(meta, MediaMetadata.METADATA_KEY_DISPLAY_ICON);
             src = "metadata.display_icon";
         }
         if (raw == null) {
-            String uriStr = firstNonEmpty(
-                    meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
-                    meta.getString(MediaMetadata.METADATA_KEY_ART_URI),
-                    meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
-            );
-            if (!uriStr.isEmpty()) {
+            String[] uriKeys = {
+                    MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+                    MediaMetadata.METADATA_KEY_ART_URI,
+                    MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
+            };
+            Set<String> tried = new HashSet<>();
+            for (String key : uriKeys) {
+                String uriStr = meta.getString(key);
+                if (uriStr == null) {
+                    continue;
+                }
+                uriStr = uriStr.trim();
+                if (uriStr.isEmpty() || !tried.add(uriStr)) {
+                    continue;
+                }
                 raw = loadBitmapFromUri(uriStr);
-                src = "metadata.uri";
+                if (isUsableBitmap(raw)) {
+                    src = "metadata.uri";
+                    break;
+                }
+                raw = null;
             }
         }
         if (raw == null) {
             raw = loadBitmapFromNotification(pkg);
-            src = "notification.large_icon";
+            src = "notification.art";
         }
-        if (raw == null) {
+        if (!isUsableBitmap(raw)) {
+            if (lastArtError.isEmpty()) {
+                lastArtError = "bitmap_missing";
+            }
             return null;
         }
         try {
-            Bitmap scaled = scaleDown(raw, ART_MAX_DIM);
+            Bitmap square = prepareSquareSoftwareBitmap(raw, ART_MAX_DIM);
+            if (square == null) {
+                lastArtError = "prepare_square_null";
+                return null;
+            }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            scaled.compress(Bitmap.CompressFormat.JPEG, ART_JPEG_QUALITY, bos);
+            boolean compressed = square.compress(Bitmap.CompressFormat.JPEG, ART_JPEG_QUALITY, bos);
             byte[] jpegBytes = bos.toByteArray();
-            if (jpegBytes.length == 0) {
+            if (!compressed || jpegBytes.length <= 10
+                    || (jpegBytes[0] & 0xFF) != 0xFF
+                    || (jpegBytes[1] & 0xFF) != 0xD8
+                    || (jpegBytes[2] & 0xFF) != 0xFF) {
+                lastArtError = "jpeg_compress_invalid(len=" + jpegBytes.length + ")";
                 return null;
             }
             String b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
             String hash = sha256Hex(jpegBytes);
-            return new ArtResult(b64, hash, src, scaled);
+            return new ArtResult(b64, hash, src, jpegBytes.length, square);
+        } catch (Throwable t) {
+            lastArtError = "encode_err:" + t.getClass().getSimpleName();
+            return null;
+        }
+    }
+
+    private static Bitmap safeGetBitmap(MediaMetadata meta, String key) {
+        try {
+            Bitmap bmp = meta.getBitmap(key);
+            return isUsableBitmap(bmp) ? bmp : null;
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static boolean isUsableBitmap(Bitmap bmp) {
+        return bmp != null && !bmp.isRecycled() && bmp.getWidth() > 0 && bmp.getHeight() > 0;
     }
 
     private Bitmap loadBitmapFromUri(String uriStr) {
         InputStream in = null;
         HttpURLConnection conn = null;
         try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inMutable = false;
+
             if (uriStr.startsWith("http://") || uriStr.startsWith("https://")) {
-                conn = (HttpURLConnection) new URL(uriStr).openConnection();
-                conn.setConnectTimeout(2500);
-                conn.setReadTimeout(2500);
-                in = conn.getInputStream();
+                String currentUrl = uriStr;
+                for (int hop = 0; hop <= 3; hop++) {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(4000);
+                    conn.setReadTimeout(5000);
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)");
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        if (loc == null || loc.trim().isEmpty()) {
+                            lastArtError = "uri_redirect_no_loc:" + code;
+                            return null;
+                        }
+                        currentUrl = new URL(new URL(currentUrl), loc.trim()).toString();
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        lastArtError = "uri_http_" + code;
+                        return null;
+                    }
+                    in = conn.getInputStream();
+                    break;
+                }
             } else {
                 in = getContentResolver().openInputStream(Uri.parse(uriStr));
             }
             if (in == null) {
+                lastArtError = "uri_stream_null";
                 return null;
             }
-            return BitmapFactory.decodeStream(in);
-        } catch (Throwable ignored) {
+            Bitmap decoded = BitmapFactory.decodeStream(in, null, opts);
+            if (!isUsableBitmap(decoded)) {
+                lastArtError = "uri_decode_null";
+                return null;
+            }
+            return decoded;
+        } catch (Throwable t) {
+            lastArtError = "uri_err:" + t.getClass().getSimpleName();
             return null;
         } finally {
             if (in != null) {
@@ -523,21 +781,88 @@ public class LxxnaNotificationListener extends NotificationListenerService {
             if (active == null) {
                 return null;
             }
-            for (StatusBarNotification sbn : active) {
-                if (!pkg.equals(sbn.getPackageName()) || sbn.getNotification() == null) {
-                    continue;
-                }
-                if (!isMediaNotification(sbn.getNotification())) {
-                    continue;
-                }
-                Icon large = sbn.getNotification().getLargeIcon();
-                if (large != null) {
-                    Drawable d = large.loadDrawable(this);
-                    Bitmap bmp = drawableToBitmap(d);
-                    if (bmp != null) {
+            // Pass 1: media notifications from pkg; Pass 2: ongoing notifications from pkg.
+            for (int pass = 0; pass < 2; pass++) {
+                for (StatusBarNotification sbn : active) {
+                    if (!pkg.equals(sbn.getPackageName()) || sbn.getNotification() == null) {
+                        continue;
+                    }
+                    Notification n = sbn.getNotification();
+                    boolean isMedia = isMediaNotification(n);
+                    if (pass == 0 && !isMedia) {
+                        continue;
+                    }
+                    if (pass == 1 && (isMedia || !sbn.isOngoing())) {
+                        continue;
+                    }
+                    Bitmap bmp = extractBitmapFromSingleNotification(pkg, n);
+                    if (isUsableBitmap(bmp)) {
                         return bmp;
                     }
                 }
+            }
+        } catch (Throwable t) {
+            lastArtError = "notif_err:" + t.getClass().getSimpleName();
+        }
+        return null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private Bitmap extractBitmapFromSingleNotification(String pkg, Notification n) {
+        Bundle extras = n.extras;
+        if (extras != null) {
+            String[] keys = {
+                    Notification.EXTRA_LARGE_ICON_BIG,
+                    Notification.EXTRA_LARGE_ICON,
+                    Notification.EXTRA_PICTURE
+            };
+            for (String key : keys) {
+                Object val = extras.get(key);
+                Bitmap bmp = unwrapBitmapOrIcon(pkg, val);
+                if (isUsableBitmap(bmp)) {
+                    return bmp;
+                }
+            }
+        }
+        Icon large = n.getLargeIcon();
+        if (large != null) {
+            Bitmap bmp = loadIconSafely(pkg, large);
+            if (isUsableBitmap(bmp)) {
+                return bmp;
+            }
+        }
+        return null;
+    }
+
+    private Bitmap unwrapBitmapOrIcon(String pkg, Object val) {
+        if (val instanceof Bitmap) {
+            Bitmap bmp = (Bitmap) val;
+            return isUsableBitmap(bmp) ? bmp : null;
+        }
+        if (val instanceof Icon) {
+            return loadIconSafely(pkg, (Icon) val);
+        }
+        return null;
+    }
+
+    private Bitmap loadIconSafely(String pkg, Icon icon) {
+        if (icon == null) {
+            return null;
+        }
+        try {
+            Drawable d = icon.loadDrawable(this);
+            Bitmap bmp = drawableToBitmap(d);
+            if (isUsableBitmap(bmp)) {
+                return bmp;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Context pkgCtx = createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY);
+            Drawable d = icon.loadDrawable(pkgCtx);
+            Bitmap bmp = drawableToBitmap(d);
+            if (isUsableBitmap(bmp)) {
+                return bmp;
             }
         } catch (Throwable ignored) {
         }
@@ -548,8 +873,11 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         if (d == null) {
             return null;
         }
-        if (d instanceof BitmapDrawable && ((BitmapDrawable) d).getBitmap() != null) {
-            return ((BitmapDrawable) d).getBitmap();
+        if (d instanceof BitmapDrawable) {
+            Bitmap bmp = ((BitmapDrawable) d).getBitmap();
+            if (isUsableBitmap(bmp)) {
+                return bmp;
+            }
         }
         int w = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth() : ART_MAX_DIM;
         int h = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight() : ART_MAX_DIM;
@@ -560,16 +888,40 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         return bmp;
     }
 
-    private static Bitmap scaleDown(Bitmap src, int maxDim) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        if (w <= maxDim && h <= maxDim) {
-            return src.copy(Bitmap.Config.ARGB_8888, false);
+    private static Bitmap prepareSquareSoftwareBitmap(Bitmap raw, int maxDim) {
+        if (!isUsableBitmap(raw)) {
+            return null;
         }
-        float scale = Math.min((float) maxDim / w, (float) maxDim / h);
-        int nw = Math.max(1, Math.round(w * scale));
-        int nh = Math.max(1, Math.round(h * scale));
-        return Bitmap.createScaledBitmap(src, nw, nh, true);
+        Bitmap soft = raw;
+        boolean needsCopy = (Build.VERSION.SDK_INT >= 26 && raw.getConfig() == Bitmap.Config.HARDWARE)
+                || raw.getConfig() == null;
+        if (needsCopy) {
+            soft = raw.copy(Bitmap.Config.ARGB_8888, false);
+            if (!isUsableBitmap(soft)) {
+                return null;
+            }
+        }
+        try {
+            int w = soft.getWidth();
+            int h = soft.getHeight();
+            int side = Math.min(w, h);
+            int cropX = (w - side) / 2;
+            int cropY = (h - side) / 2;
+            int outDim = Math.max(1, Math.min(side, maxDim));
+            Bitmap out = Bitmap.createBitmap(outDim, outDim, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(out);
+            canvas.drawColor(Color.parseColor("#0B111C"));
+            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+            canvas.drawBitmap(soft,
+                    new Rect(cropX, cropY, cropX + side, cropY + side),
+                    new Rect(0, 0, outDim, outDim),
+                    paint);
+            return out;
+        } finally {
+            if (soft != raw && !soft.isRecycled()) {
+                soft.recycle();
+            }
+        }
     }
 
     private static String sha256Hex(byte[] data) {
@@ -584,6 +936,14 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         } catch (Throwable ignored) {
             return String.valueOf(data.length);
         }
+    }
+
+    private static String truncateDiag(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String flat = s.replace('\n', ' ').replace('\r', ' ').trim();
+        return flat.length() <= max ? flat : flat.substring(0, max) + "…";
     }
 
     private static String firstNonEmpty(String... values) {

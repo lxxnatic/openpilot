@@ -48,11 +48,24 @@ public class CommaBridgeService extends Service {
     private static final int HTTP_MEDIA_PORT = 7000;
     private static final Pattern JSON_IP_PATTERN = Pattern.compile("\"ip\"\\s*:\\s*\"([0-9.]+)\"");
 
+    private static final class HttpResult {
+        final int code;
+        final String body;
+
+        HttpResult(int code, String body) {
+            this.code = code;
+            this.body = body == null ? "" : body;
+        }
+    }
+
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final Object wakeLockObj = new Object();
     private volatile boolean wakePending = false;
     private volatile boolean testTbtRequested = false;
     private volatile boolean testConnRequested = false;
+    private volatile TbtSnapshot activeTestTbt = null;
+    private volatile long activeTestTbtUntilMs = 0L;
+    private long lastNaviTimestampMs = 0L;
 
     private AppConfig config;
     private Thread discoveryThread;
@@ -67,10 +80,16 @@ public class CommaBridgeService extends Service {
 
     private boolean sentActiveMedia = false;
     private String lastMediaKey = "";
-    private String lastMediaArtHash = "";
     private String lastMediaIp = "";
     private long lastMediaPostMs = 0L;
+    private long nextMediaArtRetryMs = 0L;
     private long lastNotifUpdateMs = 0L;
+
+    private synchronized long nextNaviTimestampMs(long nowMs) {
+        long ts = Math.max(nowMs, lastNaviTimestampMs + 1L);
+        lastNaviTimestampMs = ts;
+        return ts;
+    }
 
     @Override
     public void onCreate() {
@@ -143,8 +162,9 @@ public class CommaBridgeService extends Service {
         if (!running.compareAndSet(true, false)) {
             return;
         }
+        activeTestTbt = null;
+        activeTestTbtUntilMs = 0L;
         BridgeStateStore.get().setWakeCallback(null);
-        // Best-effort clear packet on background thread when shutting down.
         final String clearIp = BridgeStateStore.get().resolveTargetIp(config, System.currentTimeMillis());
         if (!clearIp.isEmpty() && sentActiveTbt) {
             new Thread(() -> sendTbtClear(clearIp), "lxxna-clear").start();
@@ -269,6 +289,19 @@ public class CommaBridgeService extends Service {
     private void handleTbtTick(String ip, long now) {
         boolean enabled = config.isTbtEnabled();
         TbtSnapshot active = enabled ? BridgeStateStore.get().getActiveTbt(config.getPriority(), now) : null;
+        boolean usingTest = false;
+        TbtSnapshot test = activeTestTbt;
+        if (test != null) {
+            if (now < activeTestTbtUntilMs) {
+                if (active == null) {
+                    active = test;
+                    usingTest = true;
+                }
+            } else {
+                activeTestTbt = null;
+                activeTestTbtUntilMs = 0L;
+            }
+        }
         if (active == null) {
             if (sentActiveTbt) {
                 sendTbtClear(ip);
@@ -280,18 +313,26 @@ public class CommaBridgeService extends Service {
             }
             return;
         }
-        String key = active.contentKey();
+        String key = active.contentKey() + (usingTest ? "|TEST" : "");
         boolean changed = !key.equals(lastTbtKey) || !ip.equals(lastTbtIp);
         long elapsed = now - lastTbtPostMs;
         if ((changed && elapsed >= 250L) || elapsed >= 1000L) {
-            String httpJson = NavTextParser.buildTbtHttpPayload(active, now);
-            int code = httpPost("http://" + ip + ":" + HTTP_NAVI_PORT + "/api/navi/lxxna", httpJson, 1800, 2000);
-            if (code >= 200 && code < 300) {
+            long ts = nextNaviTimestampMs(now);
+            String httpJson = NavTextParser.buildTbtHttpPayload(active, ts);
+            HttpResult res = httpPost("http://" + ip + ":" + HTTP_NAVI_PORT + "/api/navi/lxxna", httpJson, 1800, 2000);
+            if (res.code >= 200 && res.code < 300) {
                 sentActiveTbt = true;
                 lastTbtKey = key;
                 lastTbtIp = ip;
                 lastTbtPostMs = now;
-                BridgeStateStore.get().recordTbtSend(active.sourceApp.displayName + " HTTP OK", now);
+                String statusMsg;
+                if (usingTest) {
+                    int remSec = Math.max(1, (int) Math.ceil((activeTestTbtUntilMs - now) / 1000.0));
+                    statusMsg = "테스트 TBT HTTP OK (" + remSec + "초 남음)";
+                } else {
+                    statusMsg = active.sourceApp.displayName + " HTTP OK";
+                }
+                BridgeStateStore.get().recordTbtSend(statusMsg, now);
             } else {
                 String udpJson = NavTextParser.buildUdpRgdataPayload(active);
                 boolean ok = sendUdp(ip, UDP_TBT_PORT, udpJson);
@@ -300,8 +341,8 @@ public class CommaBridgeService extends Service {
                 lastTbtIp = ip;
                 lastTbtPostMs = now;
                 String msg = ok
-                        ? active.sourceApp.displayName + " UDP 7706 대체 전송"
-                        : "전송 실패 (HTTP " + code + ")";
+                        ? (usingTest ? "테스트 TBT UDP 7706 대체 전송" : active.sourceApp.displayName + " UDP 7706 대체 전송")
+                        : "전송 실패 (HTTP " + res.code + ")";
                 BridgeStateStore.get().recordTbtSend(msg, now);
                 if (!ok) {
                     BridgeStateStore.get().addLog("TBT 전송 실패: " + msg);
@@ -316,11 +357,11 @@ public class CommaBridgeService extends Service {
         if (media == null || !media.hasContent()) {
             if (sentActiveMedia) {
                 String clearJson = NavTextParser.buildMediaClearPayload(now);
-                httpPost("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media", clearJson, 1800, 2000);
+                httpPost("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media", clearJson, 2000, 3000);
                 sentActiveMedia = false;
                 lastMediaKey = "";
-                lastMediaArtHash = "";
                 lastMediaIp = ip;
+                nextMediaArtRetryMs = 0L;
                 BridgeStateStore.get().recordMediaSend("전송 중지(초기화)", now);
                 BridgeStateStore.get().addLog("미디어 초기화 전송");
             }
@@ -331,35 +372,58 @@ public class CommaBridgeService extends Service {
         boolean changed = !key.equals(lastMediaKey) || ipChanged;
         long elapsed = now - lastMediaPostMs;
         long heartbeatMs = media.isPlaying ? 8000L : 15000L;
-        if (!changed && elapsed < heartbeatMs) {
+        boolean retryDue = nextMediaArtRetryMs > 0L && now >= nextMediaArtRetryMs;
+        if (!changed && !retryDue && elapsed < heartbeatMs) {
             return;
         }
-        boolean includeArt = !media.artBase64.isEmpty()
-                && (ipChanged || !media.artHash.equals(lastMediaArtHash) || lastMediaArtHash.isEmpty());
+        // Always include art on every change and heartbeat (320px JPEG Q82 is ~20-40KB base64),
+        // eliminating client/server cache desync across restarts or transient overwrites.
+        boolean includeArt = !media.artBase64.isEmpty();
         String payload = NavTextParser.buildMediaPayload(media, includeArt);
-        int code = httpPost("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media", payload, 2000, 3500);
+        HttpResult res = httpPost("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media", payload, 3000, 6000);
         lastMediaPostMs = now;
-        if (code >= 200 && code < 300) {
+        if (res.code >= 200 && res.code < 300) {
             sentActiveMedia = true;
             lastMediaKey = key;
             lastMediaIp = ip;
-            if (includeArt) {
-                lastMediaArtHash = media.artHash;
+            String artStatus = extractJsonString(res.body, "artStatus");
+            int artBytes = extractJsonInt(res.body, "artBytes");
+            boolean artPreserved = extractJsonBool(res.body, "artPreserved");
+            if (artStatus.isEmpty()) {
+                artStatus = includeArt ? "unknown" : "missing";
             }
-            BridgeStateStore.get().recordMediaSend("HTTP OK" + (includeArt ? " (커버 포함)" : ""), now);
+            String sendSummary;
+            if (artBytes > 0) {
+                sendSummary = "HTTP OK · 커버 " + Math.max(1, (artBytes + 512) / 1024) + "KB (" + artStatus + ")";
+                nextMediaArtRetryMs = 0L;
+            } else {
+                sendSummary = "HTTP OK · 커버 없음 (" + artStatus + ")";
+                if (includeArt && !"ok".equals(artStatus) && !"preserved".equals(artStatus)) {
+                    BridgeStateStore.get().addLog("미디어 커버 서버 경고: " + artStatus);
+                    nextMediaArtRetryMs = now + 2500L;
+                } else {
+                    nextMediaArtRetryMs = 0L;
+                }
+            }
+            BridgeStateStore.get().recordMediaSend(sendSummary, now);
+            BridgeStateStore.get().setMediaDiag(
+                    media.packageName + " | " + truncate(media.title, 28)
+                            + " | appSrc=" + (media.artSource.isEmpty() ? "none" : media.artSource)
+                            + " appB64=" + media.artBase64.length()
+                            + " -> srv=" + artStatus + " bytes=" + artBytes + " preserved=" + artPreserved
+            );
         } else {
-            // Re-send album art on next recovery attempt.
-            lastMediaArtHash = "";
-            BridgeStateStore.get().recordMediaSend("전송 실패 (HTTP " + code + ")", now);
-            BridgeStateStore.get().addLog("미디어 전송 실패: HTTP " + code);
+            nextMediaArtRetryMs = now + 2500L;
+            BridgeStateStore.get().recordMediaSend("전송 실패 (HTTP " + res.code + ")", now);
+            BridgeStateStore.get().addLog("미디어 전송 실패: HTTP " + res.code);
         }
     }
 
     private void sendTbtClear(String ip) {
-        long now = System.currentTimeMillis();
-        int code = httpPost("http://" + ip + ":" + HTTP_NAVI_PORT + "/api/navi/lxxna",
-                NavTextParser.buildTbtClearHttpPayload(now), 1200, 1200);
-        if (code < 200 || code >= 300) {
+        long ts = nextNaviTimestampMs(System.currentTimeMillis());
+        HttpResult res = httpPost("http://" + ip + ":" + HTTP_NAVI_PORT + "/api/navi/lxxna",
+                NavTextParser.buildTbtClearHttpPayload(ts), 1200, 1200);
+        if (res.code < 200 || res.code >= 300) {
             sendUdp(ip, UDP_TBT_PORT, NavTextParser.buildTbtClearUdpPayload());
         }
     }
@@ -370,12 +434,37 @@ public class CommaBridgeService extends Service {
             return;
         }
         long t0 = System.currentTimeMillis();
-        int naviCode = httpGet("http://" + ip + ":" + HTTP_NAVI_PORT + "/health", 1800, 1800);
+        HttpResult naviRes = httpGet("http://" + ip + ":" + HTTP_NAVI_PORT + "/health", 1800, 1800);
         long rtt = System.currentTimeMillis() - t0;
-        int mediaCode = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/health", 1800, 1800);
-        String msg = "연결 테스트(" + ip + ", " + rtt + "ms): TBT=" + (naviCode == 200 ? "OK" : "ERR " + naviCode)
-                + " · 미디어=" + (mediaCode == 200 ? "OK" : "ERR " + mediaCode);
-        BridgeStateStore.get().recordPingResult(msg);
+        HttpResult mediaHealth = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/health", 1800, 1800);
+        HttpResult mediaDiag = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media/diagnostics", 1800, 1800);
+        StringBuilder sb = new StringBuilder();
+        sb.append("연결 테스트(").append(ip).append(", ").append(rtt).append("ms): ");
+        sb.append("TBT=").append(naviRes.code == 200 ? "OK" : "ERR " + naviRes.code);
+        if (naviRes.code == 200) {
+            String lastType = extractJsonString(naviRes.body, "type");
+            int lastDist = extractJsonInt(naviRes.body, "tbtDist");
+            if (!lastType.isEmpty()) {
+                sb.append('(').append(lastType);
+                if (lastDist > 0) {
+                    sb.append(' ').append(lastDist).append('m');
+                }
+                sb.append(')');
+            }
+        }
+        sb.append(" · 미디어=").append(mediaHealth.code == 200 ? "OK" : "ERR " + mediaHealth.code);
+        if (mediaDiag.code == 200) {
+            String artStatus = extractJsonString(mediaDiag.body, "artStatus");
+            int artBytes = extractJsonInt(mediaDiag.body, "artBytes");
+            if (!artStatus.isEmpty()) {
+                sb.append("(커버:").append(artStatus);
+                if (artBytes > 0) {
+                    sb.append(' ').append(Math.max(1, (artBytes + 512) / 1024)).append("KB");
+                }
+                sb.append(')');
+            }
+        }
+        BridgeStateStore.get().recordPingResult(sb.toString());
     }
 
     private void runTestTbt(String ip, long now) {
@@ -383,25 +472,17 @@ public class CommaBridgeService extends Service {
             BridgeStateStore.get().recordPingResult("테스트 TBT 실패: comma IP를 입력하세요");
             return;
         }
-        TbtSnapshot sample = new TbtSnapshot(
+        activeTestTbt = new TbtSnapshot(
                 NavApp.TMAP, "test", 13, 350, "테헤란로", "우회전",
                 12, 680, 12400, 900, now, "테스트 TBT"
         );
-        int code = httpPost("http://" + ip + ":" + HTTP_NAVI_PORT + "/api/navi/lxxna",
-                NavTextParser.buildTbtHttpPayload(sample, now), 1800, 2000);
-        if (code >= 200 && code < 300) {
-            sentActiveTbt = true;
-            lastTbtPostMs = now;
-            BridgeStateStore.get().recordTbtSend("테스트 TBT 전송 OK", now);
-            BridgeStateStore.get().addLog("테스트 TBT 전송 완료 → " + ip + ":7713");
-        } else {
-            boolean udpOk = sendUdp(ip, UDP_TBT_PORT, NavTextParser.buildUdpRgdataPayload(sample));
-            BridgeStateStore.get().recordTbtSend(udpOk ? "테스트 UDP 전송 OK" : "테스트 실패 (" + code + ")", now);
-            BridgeStateStore.get().addLog(udpOk ? "테스트 TBT UDP 전송 완료" : "테스트 TBT 실패: HTTP " + code);
-        }
+        activeTestTbtUntilMs = now + 10_000L;
+        lastTbtPostMs = 0L;
+        lastTbtKey = "";
+        BridgeStateStore.get().addLog("테스트 TBT 10초간 전송 시작 → " + ip + ":7713");
     }
 
-    private static int httpPost(String urlStr, String body, int connectTimeoutMs, int readTimeoutMs) {
+    private static HttpResult httpPost(String urlStr, String body, int connectTimeoutMs, int readTimeoutMs) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -416,10 +497,10 @@ public class CommaBridgeService extends Service {
                 os.write(bytes);
             }
             int code = conn.getResponseCode();
-            drainStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-            return code;
+            String respBody = readBody(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            return new HttpResult(code, respBody);
         } catch (Throwable ignored) {
-            return -1;
+            return new HttpResult(-1, "");
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -427,7 +508,7 @@ public class CommaBridgeService extends Service {
         }
     }
 
-    private static int httpGet(String urlStr, int connectTimeoutMs, int readTimeoutMs) {
+    private static HttpResult httpGet(String urlStr, int connectTimeoutMs, int readTimeoutMs) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -435,10 +516,10 @@ public class CommaBridgeService extends Service {
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
             int code = conn.getResponseCode();
-            drainStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-            return code;
+            String respBody = readBody(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            return new HttpResult(code, respBody);
         } catch (Throwable ignored) {
-            return -1;
+            return new HttpResult(-1, "");
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -446,18 +527,62 @@ public class CommaBridgeService extends Service {
         }
     }
 
-    private static void drainStream(InputStream is) {
+    private static String readBody(InputStream is) {
         if (is == null) {
-            return;
+            return "";
         }
         try (InputStream in = is) {
-            byte[] buf = new byte[512];
+            byte[] buf = new byte[1024];
             ByteArrayOutputStream sink = new ByteArrayOutputStream();
-            while (in.read(buf) != -1 && sink.size() < 4096) {
-                sink.write(buf, 0, 1);
+            int n;
+            while ((n = in.read(buf)) != -1 && sink.size() < 8192) {
+                sink.write(buf, 0, Math.min(n, 8192 - sink.size()));
             }
+            return new String(sink.toByteArray(), StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
+            return "";
         }
+    }
+
+    private static String extractJsonString(String json, String key) {
+        if (json == null || json.isEmpty()) {
+            return "";
+        }
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"");
+        Matcher m = p.matcher(json);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static int extractJsonInt(String json, String key) {
+        if (json == null || json.isEmpty()) {
+            return 0;
+        }
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)");
+        Matcher m = p.matcher(json);
+        if (!m.find()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static boolean extractJsonBool(String json, String key) {
+        if (json == null || json.isEmpty()) {
+            return false;
+        }
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(true|false)");
+        Matcher m = p.matcher(json);
+        return m.find() && "true".equals(m.group(1));
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 
     private static boolean sendUdp(String ip, int port, String json) {

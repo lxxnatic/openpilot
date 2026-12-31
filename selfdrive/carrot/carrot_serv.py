@@ -399,8 +399,12 @@ class CarrotServ:
 
     if self.nTBTDist > 0 and self.xTurnInfo >= 0:
       self.xDistToTurn = self.nTBTDist
+    elif self.tbt_only_mode:
+      self.xDistToTurn = 0
     if self.nTBTDistNext > 0 and self.xTurnInfoNext > 0:
       self.xDistToTurnNext = self.nTBTDistNext + self.nTBTDist
+    elif self.tbt_only_mode:
+      self.xDistToTurnNext = 0
 
   def _get_sdi_descr(self, nSdiType):
     # 多语言映射：ko（韩语，原始），zh（简体中文），en（英文）。
@@ -1260,6 +1264,8 @@ class CarrotServ:
         self.szTBTMainTextNext = _s(json.get("szTBTMainTextNext"))
         self.nGoPosDist = _i(json.get("nGoPosDist"), 0)
         self.nGoPosTime = _i(json.get("nGoPosTime"), 0)
+        if self.nTBTTurnType < 0 and (self.nTBTDist > 0 or self.szTBTMainText or self.szNearDirName):
+          self.nTBTTurnType = 51
         self._update_tbt()
     elif "nRoadLimitSpeed" in json:
       #print(json)

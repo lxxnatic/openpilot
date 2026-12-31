@@ -423,6 +423,14 @@ def test_carrot_serv_tbt_only_updates_and_preserves_speed_safety(monkeypatch):
   serv.update({"tbtOnly": True, "tbtActive": True, "nTBTTurnType": 51, "nTBTDist": 600})
   assert serv.xTurnInfo == 0 and serv.xDistToTurn == 600
 
+  # Unlabeled turn arrow (nTBTTurnType=-1) with distance/road falls back to straight (xTurnInfo=0).
+  serv.update({"tbtOnly": True, "tbtActive": True, "nTBTTurnType": -1, "nTBTDist": 420, "szTBTMainText": "강남대로"})
+  assert serv.nTBTTurnType == 51 and serv.xTurnInfo == 0 and serv.xDistToTurn == 420
+
+  # Subsequent tbtOnly packet with zero distance clears stale xDistToTurn (and xDistToTurnNext).
+  serv.update({"tbtOnly": True, "tbtActive": True, "nTBTTurnType": 51, "nTBTDist": 0, "nTBTTurnTypeNext": -1, "nTBTDistNext": 0, "szTBTMainText": "강남대로"})
+  assert serv.xDistToTurn == 0 and serv.xDistToTurnNext == 0
+
   # Clear packet disables tbt_only_mode and wipes TBT fields cleanly.
   serv.update({"tbtOnly": True, "tbtActive": False})
   assert serv.tbt_only_mode is False

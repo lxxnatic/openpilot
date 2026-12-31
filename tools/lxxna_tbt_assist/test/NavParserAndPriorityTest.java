@@ -144,7 +144,109 @@ public class NavParserAndPriorityTest {
         String mediaNoArt = NavTextParser.buildMediaPayload(media, false);
         check(mediaWithArt.contains("\"artBase64\":\"AAAA\""), "art included when requested");
         check(mediaNoArt.contains("\"artBase64\":\"\""), "art omitted on heartbeat");
+        check(mediaNoArt.contains("\"artMime\":\"\"")
+                && mediaNoArt.contains("\"artHash\":\"\"")
+                && mediaNoArt.contains("\"artSource\":\"\""), "art metadata cleared when omitted");
         check(mediaWithArt.contains("\"title\":\"밤양갱 \\\"Live\\\"\""), "media title escaped");
+
+        // 7. Split distance & ETA tokens + bottom bar without "남음".
+        List<ViewNodeHint> splitHints = Arrays.asList(
+                new ViewNodeHint("", "350", "", false, 20, 120, 1080, 2400, 2400),
+                new ViewNodeHint("", "m", "", false, 140, 120, 1080, 2400, 2400),
+                new ViewNodeHint("", "테헤란로 우회전", "", false, 20, 220, 1080, 2400, 2400),
+                new ViewNodeHint("", "1", "", false, 40, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "시간", "", false, 80, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "20", "", false, 150, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "분", "", false, 210, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "14.2", "", false, 300, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "km", "", false, 380, 2100, 1080, 2400, 2400)
+        );
+        TbtSnapshot splitSnap = NavTextParser.parseAccessibility(NavApp.TMAP, splitHints, nowMs, nowCal);
+        check(splitSnap != null, "split tokens should parse");
+        eq(splitSnap.turnDistanceM, 350, "split 350 + m");
+        eq(splitSnap.turnType, 13, "split right turn");
+        eq(splitSnap.remainingDistanceM, 14200, "bottom bar 14.2 + km without 남음");
+        eq(splitSnap.remainingTimeS, 4800, "split 1시간 20분");
+
+        // 8. Split clock ETA ("오후 3:15" + "도착").
+        List<ViewNodeHint> splitEtaHints = Arrays.asList(
+                new ViewNodeHint("", "500m 좌회전", "", false, 20, 100, 1080, 2400, 2400),
+                new ViewNodeHint("", "오후 3:15", "", false, 100, 2100, 1080, 2400, 2400),
+                new ViewNodeHint("", "도착", "", false, 260, 2100, 1080, 2400, 2400)
+        );
+        TbtSnapshot splitEta = NavTextParser.parseAccessibility(NavApp.NAVER_MAP, splitEtaHints, nowMs, nowCal);
+        check(splitEta != null, "split clock eta should parse");
+        eq(splitEta.remainingTimeS, 4500, "15:15 - 14:00 = 75m");
+
+        // 9. Speed strings (km/h, m/s) must never parse as distances.
+        eq(NavTextParser.parseFirstDistanceMeters("60km/h"), 0, "60km/h rejected");
+        eq(NavTextParser.parseFirstDistanceMeters("80 km/h"), 0, "80 km/h rejected");
+        eq(NavTextParser.parseFirstDistanceMeters("12 m/s"), 0, "12 m/s rejected");
+        eq(NavTextParser.parseFirstDistanceMeters("1.2km"), 1200, "1.2km still accepted");
+
+        // 10. Bottom buttons containing promo words must NOT reject accessibility TBT.
+        List<ViewNodeHint> promoBtns = Arrays.asList(
+                new ViewNodeHint("", "250m", "", false, 20, 120, 1080, 2400, 2400),
+                new ViewNodeHint("", "올림픽대로", "", false, 20, 220, 1080, 2400, 2400),
+                new ViewNodeHint("", "주유 추천 운전점수 예약", "", false, 20, 2200, 1080, 2400, 2400)
+        );
+        TbtSnapshot promoA11y = NavTextParser.parseAccessibility(NavApp.TMAP, promoBtns, nowMs, nowCal);
+        check(promoA11y != null, "a11y must ignore non-nav keywords on bottom buttons");
+        eq(promoA11y.turnDistanceM, 250, "unlabeled turn distance parsed");
+        eq(promoA11y.turnType, 51, "unlabeled turn icon falls back to straight (51)");
+        eq(promoA11y.maneuverLabel, "", "fallback straight leaves maneuverLabel blank");
+
+        // 11. contentDescription-only turn and distance nodes + unlabeled road/dist.
+        List<ViewNodeHint> descOnly = Arrays.asList(
+                new ViewNodeHint("", "", "420m", true, 20, 100, 1080, 2400, 2400),
+                new ViewNodeHint("", "", "강남대로", false, 20, 200, 1080, 2400, 2400)
+        );
+        TbtSnapshot descSnap = NavTextParser.parseAccessibility(NavApp.NAVER_MAP, descOnly, nowMs, nowCal);
+        check(descSnap != null, "contentDescription-only nodes should parse");
+        eq(descSnap.turnDistanceM, 420, "desc distance 420m");
+        eq(descSnap.roadName, "강남대로", "desc road name");
+        eq(descSnap.turnType, 51, "desc unlabeled arrow fallback 51");
+        eq(descSnap.maneuverLabel, "", "desc fallback blank maneuverLabel");
+
+        // 12. Floating Mini-TBT overlay window (height < 55% of screen).
+        List<ViewNodeHint> overlayHints = Arrays.asList(
+                new ViewNodeHint("", "180m 좌회전", "", false, 20, 240, 600, 320, 2400),
+                new ViewNodeHint("", "선릉로", "", false, 20, 280, 600, 320, 2400)
+        );
+        TbtSnapshot overlaySnap = NavTextParser.parseAccessibility(NavApp.TMAP, overlayHints, nowMs, nowCal);
+        check(overlaySnap != null, "compact overlay window should parse");
+        eq(overlaySnap.turnType, 12, "overlay left turn");
+        eq(overlaySnap.turnDistanceM, 180, "overlay 180m");
+        eq(overlaySnap.remainingDistanceM, 0, "overlay turn dist must not leak to remaining dist");
+
+        // 13. Landscape full window (left TBT panel & bottom ETA).
+        List<ViewNodeHint> landscapeHints = Arrays.asList(
+                new ViewNodeHint("", "600m 우회전", "", false, 40, 600, 2400, 1080, 1080),
+                new ViewNodeHint("", "도산대로", "", false, 40, 680, 2400, 1080, 1080),
+                new ViewNodeHint("", "추천 주유", "", false, 1900, 500, 2400, 1080, 1080),
+                new ViewNodeHint("", "8.5km 25분", "", false, 1800, 920, 2400, 1080, 1080)
+        );
+        TbtSnapshot landSnap = NavTextParser.parseAccessibility(NavApp.TMAP, landscapeHints, nowMs, nowCal);
+        check(landSnap != null, "landscape layout should parse");
+        eq(landSnap.turnType, 13, "landscape right turn");
+        eq(landSnap.turnDistanceM, 600, "landscape 600m");
+        eq(landSnap.remainingDistanceM, 8500, "landscape remaining dist");
+        eq(landSnap.remainingTimeS, 1500, "landscape remaining time 25m");
+
+        // 14. Package prefix matching.
+        eq(NavApp.fromPackage("com.skt.tmap.ku"), NavApp.TMAP, "tmap ku exact");
+        eq(NavApp.fromPackage("com.skt.tmap.s"), NavApp.TMAP, "tmap prefix");
+        eq(NavApp.fromPackage("com.skt.skaf.l001mtm091"), NavApp.TMAP, "tmap skaf exact");
+        eq(NavApp.fromPackage("com.nhn.android.nmap"), NavApp.NAVER_MAP, "naver nmap exact");
+        eq(NavApp.fromPackage("com.nhn.android.navermap.beta"), NavApp.NAVER_MAP, "naver prefix");
+
+        // 15. Clock direction detection (and no false positive on arrival time).
+        eq(NavTextParser.detectTurnType("10시 방향"), 7, "10 o'clock slight left");
+        eq(NavTextParser.detectTurnType("2시 방향"), 6, "2 o'clock slight right");
+        eq(NavTextParser.detectTurnType("9시 방향"), 12, "9 o'clock left");
+        eq(NavTextParser.detectTurnType("3시 방향"), 13, "3 o'clock right");
+        eq(NavTextParser.detectTurnType("12시 방향"), 51, "12 o'clock straight");
+        eq(NavTextParser.detectTurnType("오후 2시 도착"), 201, "arrival text not misread as 2 o'clock");
 
         // Print media payload line for optional cross-language Python check.
         System.out.println("ALL_PASSED:" + passed);

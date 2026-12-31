@@ -2,6 +2,8 @@ package com.lxxnatic.tbtassist;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -80,6 +82,8 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
     private TextView permNotifBadge;
     private TextView permPostNotifBadge;
     private TextView permA11yBadge;
+    private View permAppInfoDivider;
+    private LinearLayout permAppInfoRow;
     private TextView permBatteryBadge;
     private Button logToggleBtn;
     private TextView logText;
@@ -322,7 +326,7 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         pingLp.rightMargin = dp(8);
         testRow.addView(pingBtn, pingLp);
 
-        Button testTbtBtn = actionButton("TBT 테스트 전송", Color.parseColor("#152436"), C_TEXT);
+        Button testTbtBtn = actionButton("TBT 테스트 (10초)", Color.parseColor("#152436"), C_TEXT);
         testTbtBtn.setOnClickListener(v -> sendServiceAction(CommaBridgeService.ACTION_TEST_TBT));
         testRow.addView(testTbtBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
         connCard.addView(testRow);
@@ -344,28 +348,53 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
                     this::requestPostNotificationPermission);
         }
         permCard.addView(divider(dp(8)));
-        permA11yBadge = permissionRow(permCard, "접근성 보조 (권장)", "티맵/네이버지도 실행 화면 TBT 직접 보강",
+        permA11yBadge = permissionRow(permCard, "접근성 서비스 (TBT 필수)", "티맵/네이버지도 화면의 TBT 수집에 필수입니다",
                 () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        if (Build.VERSION.SDK_INT >= 33) {
+            permAppInfoDivider = divider(dp(8));
+            permCard.addView(permAppInfoDivider);
+            permAppInfoRow = row();
+            permAppInfoRow.setOnClickListener(v -> openAppDetailsSettings());
+            permAppInfoRow.setPadding(0, dp(2), 0, dp(2));
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            infoCol.addView(label("앱 정보 (제한된 설정 허용)", 13, C_AMBER, true));
+            infoCol.addView(label("접근성이 회색으로 막혀 있으면: 앱 정보 → 우측 상단 ⋮ → 제한된 설정 허용", 11, C_MUTED, false));
+            permAppInfoRow.addView(infoCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView openBadge = pill("열기", C_AMBER, C_AMBER_BG);
+            openBadge.setOnClickListener(v -> openAppDetailsSettings());
+            permAppInfoRow.addView(openBadge);
+            permCard.addView(permAppInfoRow);
+        }
         permCard.addView(divider(dp(8)));
         permBatteryBadge = permissionRow(permCard, "배터리 최적화 제외 (권장)", "주행 중 백그라운드 전송 유지",
                 this::requestBatteryExemption);
         root.addView(permCard);
 
-        // --- 6. Diagnostics Log Card ---
+        // --- 6. Diagnostics & Raw Capture Log Card ---
         LinearLayout logCard = card();
-        logToggleBtn = actionButton("최근 로그 보기", Color.parseColor("#111B2B"), C_MUTED);
+        LinearLayout logBtnRow = row();
+        logToggleBtn = actionButton("수집 원문 · 진단 로그 보기", Color.parseColor("#111B2B"), C_MUTED);
         logToggleBtn.setOnClickListener(v -> {
             logExpanded = !logExpanded;
             logText.setVisibility(logExpanded ? View.VISIBLE : View.GONE);
-            logToggleBtn.setText(logExpanded ? "최근 로그 숨기기" : "최근 로그 보기");
+            logToggleBtn.setText(logExpanded ? "진단 로그 숨기기" : "수집 원문 · 진단 로그 보기");
         });
-        logCard.addView(logToggleBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+        LinearLayout.LayoutParams logToggleLp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        logToggleLp.rightMargin = dp(8);
+        logBtnRow.addView(logToggleBtn, logToggleLp);
+
+        Button copyDiagBtn = actionButton("진단 복사", Color.parseColor("#152436"), C_ACCENT);
+        copyDiagBtn.setOnClickListener(v -> copyDiagnosticsToClipboard());
+        logBtnRow.addView(copyDiagBtn, new LinearLayout.LayoutParams(dp(92), dp(38)));
+        logCard.addView(logBtnRow);
+
         logText = new TextView(this);
         logText.setTypeface(Typeface.MONOSPACE);
         logText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         logText.setTextColor(C_MUTED);
         logText.setPadding(dp(4), dp(10), dp(4), dp(2));
+        logText.setTextIsSelectable(true);
         logText.setVisibility(View.GONE);
         logCard.addView(logText);
         root.addView(logCard);
@@ -405,6 +434,27 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         }
     }
 
+    private void openAppDetailsSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable ignored) {
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+        }
+    }
+
+    private void copyDiagnosticsToClipboard() {
+        String report = BridgeStateStore.get().buildDiagnosticsReport(config, System.currentTimeMillis());
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("LXXNA Diagnostics", report));
+            Toast.makeText(this, "진단 로그를 클립보드에 복사했습니다", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "클립보드 서비스를 사용할 수 없습니다", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void requestBatteryExemption() {
         try {
             Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
@@ -418,6 +468,7 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
     private void renderState() {
         long now = System.currentTimeMillis();
         BridgeStatus st = BridgeStateStore.get().snapshot(config, now);
+        boolean a11yOk = isAccessibilityEnabled();
 
         if (!st.targetIp.isEmpty()) {
             stylePill(connBadge, st.targetIp + " (" + st.ipSource + ")", C_GREEN, C_GREEN_BG);
@@ -442,6 +493,9 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         } else if (active != null) {
             stylePill(activeNavBadge, active.sourceApp.displayName + " 안내 중", C_GREEN, C_GREEN_BG);
             tbtPreviewText.setText(active.rawSummary);
+        } else if (!a11yOk) {
+            stylePill(activeNavBadge, "권한 필요", C_RED, C_RED_BG);
+            tbtPreviewText.setText("접근성 서비스가 꺼져 있습니다 (아래 권한 설정에서 켜주세요)");
         } else {
             stylePill(activeNavBadge, "안내 대기", C_MUTED, Color.parseColor("#182233"));
             tbtPreviewText.setText("티맵 또는 네이버지도 길안내 대기 중");
@@ -494,21 +548,34 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
                     == PackageManager.PERMISSION_GRANTED;
             updatePermBadge(permPostNotifBadge, postOk, "허용됨", "권한 요청");
         }
-        updatePermBadge(permA11yBadge, isAccessibilityEnabled(), "활성", "권장 설정");
+        if (a11yOk) {
+            stylePill(permA11yBadge, "활성", C_GREEN, C_GREEN_BG);
+        } else {
+            stylePill(permA11yBadge, "필수 설정", C_RED, C_RED_BG);
+        }
+        if (permAppInfoRow != null && permAppInfoDivider != null) {
+            int vis = a11yOk ? View.GONE : View.VISIBLE;
+            permAppInfoRow.setVisibility(vis);
+            permAppInfoDivider.setVisibility(vis);
+        }
         updatePermBadge(permBatteryBadge, isIgnoringBatteryOptimizations(), "제외됨", "설정 권장");
 
+        StringBuilder sb = new StringBuilder(1024);
+        sb.append("[접근성 TBT 수집]\n").append(st.a11yDiag);
+        sb.append("\n\n[알림 TBT 수집]\n").append(st.notifDiag);
+        sb.append("\n\n[미디어 커버 진단]\n").append(st.mediaDiag);
+        sb.append("\n\n[최근 로그]\n");
         if (st.logs.isEmpty()) {
-            logText.setText("로그가 없습니다.");
+            sb.append("로그가 없습니다.");
         } else {
-            StringBuilder sb = new StringBuilder();
-            for (String line : st.logs) {
-                if (sb.length() > 0) {
+            for (int i = 0; i < st.logs.size(); i++) {
+                if (i > 0) {
                     sb.append('\n');
                 }
-                sb.append(line);
+                sb.append(st.logs.get(i));
             }
-            logText.setText(sb.toString());
         }
+        logText.setText(sb.toString());
     }
 
     private void updatePermBadge(TextView badge, boolean ok, String okText, String missingText) {

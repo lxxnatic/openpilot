@@ -23,8 +23,10 @@ public final class NavTextParser {
     private NavTextParser() {}
 
     private static final Pattern DIST_PATTERN = Pattern.compile(
-            "(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(km|킬로미터|킬로|m|미터)(?![a-zA-Z])",
+            "(\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(km|킬로미터|킬로|m|미터)(?![a-zA-Z/]|\\s*/\\s*[a-zA-Z])",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern SPEED_LINE_PATTERN = Pattern.compile(
+            "(?i)\\d+(?:\\.\\d+)?\\s*(?:km\\s*/\\s*h|m\\s*/\\s*s|kph|mph)");
     private static final Pattern DURATION_PATTERN = Pattern.compile(
             "(?:(\\d{1,2})\\s*시간)?\\s*(?:(\\d{1,2})\\s*분)");
     private static final Pattern CLOCK_ETA_PREFIX = Pattern.compile(
@@ -36,10 +38,32 @@ public final class NavTextParser {
     private static final Pattern CLOCK_ONLY_TIME = Pattern.compile(
             "(오전|오후|AM|PM)?\\s*(\\d{1,2})\\s*:\\s*(\\d{2})",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLOCK_DIR_PATTERN = Pattern.compile(
+            "(?<!\\d)(1[0-2]|[1-9])\\s*시(?:\\s*방향)?(?!간|분|\\d)");
     private static final Pattern RESOURCE_TURN_CODE = Pattern.compile(
             "(?i)(?:tbt|turn|maneuver|arrow|direction|icon)(?:[_\\-][a-z]+)*[_\\-]?(\\d{1,3})(?!\\d)");
     private static final Pattern STANDALONE_CLOCK_CLEAN = Pattern.compile(
             "(?i)(?:오전|오후|AM|PM)?\\s*\\d{1,2}\\s*:\\s*\\d{2}");
+
+    private static final Pattern PURE_NUM = Pattern.compile("^(?:\\d{1,3}(?:,\\d{3})+|\\d{1,4}(?:\\.\\d+)?)$");
+    private static final Pattern PURE_DIST_UNIT = Pattern.compile("^(?i)(km|m|킬로미터|킬로|미터)$");
+    private static final Pattern PURE_SMALL_INT = Pattern.compile("^\\d{1,2}$");
+    private static final Pattern PURE_DUR_UNIT = Pattern.compile("^(시간|분)$");
+    private static final Pattern PURE_HOURS = Pattern.compile("^\\d{1,2}\\s*시간$");
+    private static final Pattern PURE_MINS = Pattern.compile("^\\d{1,2}\\s*분$");
+    private static final Pattern PURE_AMPM = Pattern.compile("^(?i)(오전|오후|AM|PM)$");
+    private static final Pattern PURE_CLOCK = Pattern.compile("^\\d{1,2}\\s*:\\s*\\d{2}$");
+    private static final Pattern PURE_ARRIVE_WORD = Pattern.compile("^(도착|도착\\s*예정)$");
+
+    public static final class ParseResult {
+        public final TbtSnapshot snapshot;
+        public final String reason;
+
+        public ParseResult(TbtSnapshot snapshot, String reason) {
+            this.snapshot = snapshot;
+            this.reason = reason == null ? "" : reason;
+        }
+    }
 
     private static final Set<Integer> VALID_TURN_CODES = new HashSet<>(Arrays.asList(
             6, 7, 12, 13, 14, 16, 17, 19,
@@ -66,64 +90,245 @@ public final class NavTextParser {
 
     public static TbtSnapshot parseNotification(NavApp app, List<String> rawTexts,
                                                 List<ViewNodeHint> hints, long nowMs, Calendar nowCal) {
-        return parse(app, NavPriorityArbitrator.SLOT_NOTIFICATION, rawTexts, hints, nowMs, nowCal);
+        return parseNotificationWithDiag(app, rawTexts, hints, nowMs, nowCal).snapshot;
+    }
+
+    public static ParseResult parseNotificationWithDiag(NavApp app, List<String> rawTexts,
+                                                        List<ViewNodeHint> hints, long nowMs, Calendar nowCal) {
+        List<String> rawLines = new ArrayList<>();
+        if (rawTexts != null) {
+            for (String s : rawTexts) {
+                addSplitLines(rawLines, s);
+            }
+        }
+        collectHintLines(hints, rawLines);
+        List<String> merged = dedupeLines(mergeSplitTokens(rawLines));
+        return parseCore(app, NavPriorityArbitrator.SLOT_NOTIFICATION, merged, hints, 0, 0, nowMs, nowCal);
     }
 
     public static TbtSnapshot parseAccessibility(NavApp app, List<ViewNodeHint> hints,
                                                  long nowMs, Calendar nowCal) {
-        List<String> texts = new ArrayList<>();
+        return parseAccessibilityWithDiag(app, hints, nowMs, nowCal).snapshot;
+    }
+
+    public static ParseResult parseAccessibilityWithDiag(NavApp app, List<ViewNodeHint> hints,
+                                                         long nowMs, Calendar nowCal) {
+        List<ViewNodeHint> tbtHints = new ArrayList<>();
+        List<ViewNodeHint> etaHints = new ArrayList<>();
         if (hints != null) {
             for (ViewNodeHint h : hints) {
                 if (h == null) {
                     continue;
                 }
-                if (h.screenHeightPx > 0 && h.topPx > (int) (h.screenHeightPx * 0.42f)) {
-                    // Bottom strip may contain ETA/remaining summary, keep only summary lines.
-                    String low = h.text.toLowerCase(Locale.ROOT);
-                    String idLow = h.viewId.toLowerCase(Locale.ROOT);
-                    boolean isEta = low.contains("도착") || low.contains("남음") || low.contains("분")
-                            || low.contains("시간") || idLow.contains("eta") || idLow.contains("remain")
-                            || idLow.contains("total") || idLow.contains("time") || idLow.contains("goal");
-                    if (!isEta) {
+                boolean isCompactOverlay = h.windowHeightPx > 0 && h.screenHeightPx > 0
+                        && h.windowHeightPx < (int) (h.screenHeightPx * 0.55f);
+                if (isCompactOverlay) {
+                    tbtHints.add(h);
+                    if (looksLikeEtaHint(h)) {
+                        etaHints.add(h);
+                    }
+                } else if (h.windowWidthPx > h.windowHeightPx && h.windowHeightPx > 0) {
+                    boolean inTbt = (h.leftPx <= (int) (h.windowWidthPx * 0.52f)
+                            && h.topPx <= (int) (h.windowHeightPx * 0.72f))
+                            || h.topPx <= (int) (h.windowHeightPx * 0.35f);
+                    boolean inEta = h.topPx >= (int) (h.windowHeightPx * 0.68f);
+                    if (inTbt) {
+                        tbtHints.add(h);
+                    }
+                    if (inEta) {
+                        etaHints.add(h);
+                    }
+                } else {
+                    boolean inTbt = h.windowHeightPx <= 0 || h.topPx <= (int) (h.windowHeightPx * 0.45f);
+                    boolean inEta = h.windowHeightPx > 0 && h.topPx >= (int) (h.windowHeightPx * 0.70f);
+                    if (inTbt) {
+                        tbtHints.add(h);
+                    }
+                    if (inEta) {
+                        etaHints.add(h);
+                    }
+                }
+            }
+        }
+        List<String> tbtRaw = new ArrayList<>();
+        collectHintLines(tbtHints, tbtRaw);
+        List<String> tbtLines = dedupeLines(mergeSplitTokens(tbtRaw));
+
+        List<String> etaRaw = new ArrayList<>();
+        collectHintLines(etaHints, etaRaw);
+        List<String> etaLines = dedupeLines(mergeSplitTokens(etaRaw));
+        int[] eta = parseEtaZone(etaHints, etaLines, nowCal);
+
+        return parseCore(app, NavPriorityArbitrator.SLOT_ACCESSIBILITY, tbtLines, tbtHints,
+                eta[0], eta[1], nowMs, nowCal);
+    }
+
+    private static boolean looksLikeEtaHint(ViewNodeHint h) {
+        String combined = (h.text + " " + h.contentDescription).toLowerCase(Locale.ROOT);
+        String idLow = h.viewId.toLowerCase(Locale.ROOT);
+        return combined.contains("도착") || combined.contains("남음") || combined.contains("남은")
+                || combined.contains("분") || combined.contains("시간")
+                || idLow.contains("eta") || idLow.contains("remain") || idLow.contains("total")
+                || idLow.contains("time") || idLow.contains("goal") || idLow.contains("arrive");
+    }
+
+    private static void collectHintLines(List<ViewNodeHint> hints, List<String> out) {
+        if (hints == null) {
+            return;
+        }
+        for (ViewNodeHint h : hints) {
+            if (h == null) {
+                continue;
+            }
+            if (!h.text.isEmpty()) {
+                addSplitLines(out, h.text);
+            }
+            if (!h.contentDescription.isEmpty() && !h.contentDescription.equals(h.text)) {
+                addSplitLines(out, h.contentDescription);
+            }
+        }
+    }
+
+    static List<String> mergeSplitTokens(List<String> rawLines) {
+        List<String> out = new ArrayList<>();
+        if (rawLines == null || rawLines.isEmpty()) {
+            return out;
+        }
+        int n = rawLines.size();
+        int i = 0;
+        while (i < n) {
+            String a = rawLines.get(i).trim();
+            String b = (i + 1 < n) ? rawLines.get(i + 1).trim() : "";
+            String c = (i + 2 < n) ? rawLines.get(i + 2).trim() : "";
+            String d = (i + 3 < n) ? rawLines.get(i + 3).trim() : "";
+
+            if (PURE_NUM.matcher(a).matches() && PURE_DIST_UNIT.matcher(b).matches()) {
+                out.add(a + b);
+                i += 2;
+                continue;
+            }
+            if (PURE_SMALL_INT.matcher(a).matches() && PURE_DUR_UNIT.matcher(b).matches()) {
+                String first = a + b;
+                if ("시간".equals(b)) {
+                    if (PURE_SMALL_INT.matcher(c).matches() && "분".equals(d)) {
+                        out.add(first + " " + c + d);
+                        i += 4;
+                        continue;
+                    }
+                    if (PURE_MINS.matcher(c).matches()) {
+                        out.add(first + " " + c);
+                        i += 3;
                         continue;
                     }
                 }
-                if (!h.text.isEmpty()) {
-                    texts.add(h.text);
-                }
+                out.add(first);
+                i += 2;
+                continue;
             }
-        }
-        return parse(app, NavPriorityArbitrator.SLOT_ACCESSIBILITY, texts, hints, nowMs, nowCal);
-    }
-
-    static TbtSnapshot parse(NavApp app, String captureMethod, List<String> rawTexts,
-                             List<ViewNodeHint> hints, long nowMs, Calendar nowCal) {
-        if (app == null) {
-            return null;
-        }
-        List<String> lines = new ArrayList<>();
-        if (rawTexts != null) {
-            for (String s : rawTexts) {
-                addSplitLines(lines, s);
+            if (PURE_HOURS.matcher(a).matches() && PURE_MINS.matcher(b).matches()) {
+                out.add(a + " " + b);
+                i += 2;
+                continue;
             }
-        }
-        if (hints != null) {
-            for (ViewNodeHint h : hints) {
-                if (h == null) {
+            if (PURE_AMPM.matcher(a).matches() && PURE_CLOCK.matcher(b).matches()) {
+                if (PURE_ARRIVE_WORD.matcher(c).matches()) {
+                    out.add(a + " " + b + " " + c);
+                    i += 3;
                     continue;
                 }
-                if (!h.text.isEmpty()) {
-                    addSplitLines(lines, h.text);
-                }
+                out.add(a + " " + b);
+                i += 2;
+                continue;
             }
+            if (PURE_CLOCK.matcher(a).matches() && PURE_ARRIVE_WORD.matcher(b).matches()) {
+                out.add(a + " " + b);
+                i += 2;
+                continue;
+            }
+            if (STANDALONE_CLOCK_CLEAN.matcher(a).matches() && PURE_ARRIVE_WORD.matcher(b).matches()) {
+                out.add(a + " " + b);
+                i += 2;
+                continue;
+            }
+            out.add(a);
+            i++;
         }
+        return out;
+    }
 
-        // Deduplicate preserving order.
+    private static List<String> dedupeLines(List<String> lines) {
         List<String> unique = new ArrayList<>();
         for (String line : lines) {
             if (!line.isEmpty() && !unique.contains(line)) {
                 unique.add(line);
             }
+        }
+        return unique;
+    }
+
+    private static int[] parseEtaZone(List<ViewNodeHint> etaHints, List<String> etaLines, Calendar nowCal) {
+        int remDistM = 0;
+        int remTimeS = 0;
+        boolean hasEtaId = false;
+        if (etaHints != null) {
+            for (ViewNodeHint h : etaHints) {
+                if (h == null) {
+                    continue;
+                }
+                String idLow = h.viewId.toLowerCase(Locale.ROOT);
+                if (idLow.contains("eta") || idLow.contains("remain") || idLow.contains("arrive")
+                        || idLow.contains("total") || idLow.contains("time") || idLow.contains("goal")) {
+                    hasEtaId = true;
+                }
+            }
+        }
+        for (String line : etaLines) {
+            if (isNoiseLine(line) || SPEED_LINE_PATTERN.matcher(line).find()) {
+                continue;
+            }
+            if (remTimeS == 0) {
+                int rt = parseRemainingTimeSeconds(line, nowCal);
+                if (rt == 0 && hasEtaId) {
+                    Matcher cm = CLOCK_ONLY_TIME.matcher(line);
+                    if (cm.find()) {
+                        rt = clockEtaToSeconds(cm.group(1), cm.group(2), cm.group(3), nowCal);
+                    }
+                }
+                if (rt > 0) {
+                    remTimeS = rt;
+                }
+            }
+            if (remDistM == 0) {
+                int rd = parseSummaryDistanceMeters(line);
+                if (rd == 0) {
+                    rd = parseFirstDistanceMeters(line);
+                }
+                if (rd > 0) {
+                    remDistM = rd;
+                }
+            }
+        }
+        return new int[]{remDistM, remTimeS};
+    }
+
+    static TbtSnapshot parse(NavApp app, String captureMethod, List<String> rawTexts,
+                             List<ViewNodeHint> hints, long nowMs, Calendar nowCal) {
+        List<String> rawLines = new ArrayList<>();
+        if (rawTexts != null) {
+            for (String s : rawTexts) {
+                addSplitLines(rawLines, s);
+            }
+        }
+        collectHintLines(hints, rawLines);
+        return parseCore(app, captureMethod, dedupeLines(mergeSplitTokens(rawLines)), hints,
+                0, 0, nowMs, nowCal).snapshot;
+    }
+
+    private static ParseResult parseCore(NavApp app, String captureMethod, List<String> unique,
+                                         List<ViewNodeHint> hints, int etaRemDistM, int etaRemTimeS,
+                                         long nowMs, Calendar nowCal) {
+        if (app == null) {
+            return new ParseResult(null, "no_app");
         }
 
         int turnType = -1;
@@ -151,6 +356,7 @@ public final class NavTextParser {
                         || idLow.contains("tbt_text") || idLow.contains("point_name") || idLow.contains("direction_text");
                 boolean isDistId = idLow.contains("dist");
 
+                String hintText = !h.text.isEmpty() ? h.text : h.contentDescription;
                 if (h.isImage || idLow.contains("icon") || idLow.contains("arrow") || idLow.contains("tbt")) {
                     int code = detectTurnFromResourceId(h.viewId);
                     if (code < 0 && !h.contentDescription.isEmpty()) {
@@ -167,10 +373,10 @@ public final class NavTextParser {
                     }
                 }
 
-                if (!h.text.isEmpty()) {
+                if (!hintText.isEmpty()) {
                     if (isNext) {
-                        int nd = parseFirstDistanceMeters(h.text);
-                        int nt = detectTurnType(h.text);
+                        int nd = parseFirstDistanceMeters(hintText);
+                        int nt = detectTurnType(hintText);
                         if (nd > 0 && nextDistM == 0) {
                             nextDistM = nd;
                         }
@@ -178,8 +384,8 @@ public final class NavTextParser {
                             nextTurnType = nt;
                         }
                     } else if (isRemain) {
-                        int rd = parseFirstDistanceMeters(h.text);
-                        int rt = parseRemainingTimeSeconds(h.text, nowCal);
+                        int rd = parseFirstDistanceMeters(hintText);
+                        int rt = parseRemainingTimeSeconds(hintText, nowCal);
                         if (rd > 0 && remDistM == 0) {
                             remDistM = rd;
                         }
@@ -188,14 +394,14 @@ public final class NavTextParser {
                         }
                     } else {
                         if (isDistId) {
-                            int d = parseFirstDistanceMeters(h.text);
+                            int d = parseFirstDistanceMeters(hintText);
                             if (d > 0 && turnDistM == 0) {
                                 turnDistM = d;
                                 hasStrongPrimary = true;
                             }
                         }
                         if (isRoadId) {
-                            String candidate = cleanRoadCandidate(h.text);
+                            String candidate = cleanRoadCandidate(hintText);
                             if (!candidate.isEmpty() && roadName.isEmpty()) {
                                 roadName = candidate;
                             }
@@ -205,7 +411,7 @@ public final class NavTextParser {
             }
         }
 
-        // Pass 2: line-by-line semantic extraction across all collected text.
+        // Pass 2: line-by-line semantic extraction across merged, zone-filtered text.
         List<String> roadCandidates = new ArrayList<>();
         for (String line : unique) {
             String low = line.toLowerCase(Locale.ROOT);
@@ -234,7 +440,6 @@ public final class NavTextParser {
                 if (rd > 0 && remDistM == 0) {
                     remDistM = rd;
                 }
-                // Check if the summary line ALSO carries a leading turn distance + turn keyword (e.g., "350m 우회전 · 12.4km 남음")
                 if (!low.startsWith("도착") && !low.startsWith("남은")) {
                     int leadTurn = detectTurnType(line);
                     if (leadTurn >= 0 && turnType < 0) {
@@ -272,6 +477,13 @@ public final class NavTextParser {
             }
         }
 
+        if (remDistM == 0 && etaRemDistM > 0) {
+            remDistM = etaRemDistM;
+        }
+        if (remTimeS == 0 && etaRemTimeS > 0) {
+            remTimeS = etaRemTimeS;
+        }
+
         if (roadName.isEmpty() && !roadCandidates.isEmpty()) {
             roadName = roadCandidates.get(0);
         }
@@ -280,28 +492,35 @@ public final class NavTextParser {
             maneuverLabel = TbtSnapshot.turnLabelKo(turnType);
         }
 
-        // Filter out non-navigation promotional notifications.
-        String joined = joinLines(unique);
-        if (containsNonNavKeyword(joined) && !(turnType >= 0 && turnDistM > 0)) {
-            return null;
+        // Filter out non-navigation promotional notifications ONLY (never accessibility screen captures).
+        if (NavPriorityArbitrator.SLOT_NOTIFICATION.equals(captureMethod)) {
+            String joined = joinLines(unique);
+            if (containsNonNavKeyword(joined) && !(turnType >= 0 && turnDistM > 0)) {
+                return new ParseResult(null, "filtered:non_nav_keyword");
+            }
         }
 
         if (!hasStrongPrimary && turnType < 0 && remDistM == 0 && remTimeS == 0) {
-            return null;
+            return new ParseResult(null, "no_signal(lines=" + unique.size() + ")");
         }
-        // Reject lone duration/ETA with no road name and no turn signal (often promotional or arrival-only noise).
         if (turnType < 0 && turnDistM == 0 && roadName.isEmpty()) {
-            return null;
+            return new ParseResult(null, "eta_only_no_turn_or_road");
         }
 
-        // If we have a maneuver label like "우회전" and a road name identical to it, keep road name blank or maneuver label distinct.
+        // Allow unlabeled turn arrows when distance or road+ETA provides a strong TBT signal.
+        if (turnType < 0 && (turnDistM > 0
+                || (NavPriorityArbitrator.SLOT_ACCESSIBILITY.equals(captureMethod)
+                && !roadName.isEmpty() && (remDistM > 0 || remTimeS > 0)))) {
+            turnType = 51;
+            maneuverLabel = "";
+        }
+
         if (roadName.equals(maneuverLabel)) {
             roadName = "";
         }
 
-        // If only turnDistM was parsed on a non-summary line and it equals remDistM, leave remDistM as-is.
         String summary = buildSummary(app, turnType, turnDistM, roadName, maneuverLabel, remDistM, remTimeS);
-        return new TbtSnapshot(
+        TbtSnapshot snap = new TbtSnapshot(
                 app,
                 captureMethod,
                 turnType,
@@ -315,6 +534,7 @@ public final class NavTextParser {
                 nowMs,
                 summary
         );
+        return new ParseResult(snap, "ok");
     }
 
     public static int detectTurnFromResourceId(String viewId) {
@@ -372,24 +592,57 @@ public final class NavTextParser {
             return 13;
         }
         if (low.contains("왼쪽 출구") || low.contains("좌측 출구") || low.contains("왼쪽 진출")
-                || low.contains("좌측 진출") || low.contains("왼쪽 고속도로") || low.contains("slight left")
-                || low.contains("ramp left") || low.contains("off ramp left")) {
+                || low.contains("좌측 진출") || low.contains("왼쪽 옆길") || low.contains("좌측 옆길")
+                || low.contains("왼쪽 고속도로") || low.contains("좌측 고속도로")
+                || low.contains("slight left") || low.contains("ramp left") || low.contains("off ramp left")) {
             return 102;
         }
         if (low.contains("오른쪽 출구") || low.contains("우측 출구") || low.contains("오른쪽 진출")
-                || low.contains("우측 진출") || low.contains("오른쪽 고속도로") || low.contains("slight right")
-                || low.contains("ramp right") || low.contains("off ramp right")) {
+                || low.contains("우측 진출") || low.contains("오른쪽 옆길") || low.contains("우측 옆길")
+                || low.contains("오른쪽 고속도로") || low.contains("우측 고속도로")
+                || low.contains("slight right") || low.contains("ramp right") || low.contains("off ramp right")) {
             return 101;
         }
-        if (low.contains("왼쪽 방향") || low.contains("좌측 방향") || low.contains("왼쪽")
-                || low.contains("좌측") || matchesWord(low, "left")) {
+        if (low.contains("왼쪽 방향") || low.contains("좌측 방향")
+                || low.contains("왼쪽 차로") || low.contains("좌측 차로")
+                || low.contains("왼쪽 도로") || low.contains("좌측 도로")
+                || low.contains("왼쪽") || low.contains("좌측") || matchesWord(low, "left")) {
             return 7;
         }
-        if (low.contains("오른쪽 방향") || low.contains("우측 방향") || low.contains("오른쪽")
-                || low.contains("우측") || matchesWord(low, "right")) {
+        if (low.contains("오른쪽 방향") || low.contains("우측 방향")
+                || low.contains("오른쪽 차로") || low.contains("우측 차로")
+                || low.contains("오른쪽 도로") || low.contains("우측 도로")
+                || low.contains("오른쪽") || low.contains("우측") || matchesWord(low, "right")) {
             return 6;
         }
-        if (low.contains("직진") || low.contains("straight") || low.contains("고속도로 진입")) {
+        if (!text.contains("오전") && !text.contains("오후") && !text.contains("도착")) {
+            Matcher cm = CLOCK_DIR_PATTERN.matcher(text);
+            if (cm.find()) {
+                int hr = parseSafeInt(cm.group(1));
+                if (hr == 10 || hr == 11) {
+                    return 7;
+                }
+                if (hr == 1 || hr == 2) {
+                    return 6;
+                }
+                if (hr == 8 || hr == 9) {
+                    return 12;
+                }
+                if (hr == 3 || hr == 4) {
+                    return 13;
+                }
+                if (hr == 12) {
+                    return 51;
+                }
+            }
+        }
+        if (low.contains("출구") || low.contains("진출") || low.contains("옆길")
+                || low.contains("분기점") || matchesWord(low, "ic") || matchesWord(low, "jc")) {
+            return 101;
+        }
+        if (low.contains("직진") || low.contains("straight")
+                || low.contains("고속도로 진입") || low.contains("고가도로 진입")
+                || low.contains("지하차도 진입") || low.contains("터널 진입")) {
             return 51;
         }
         return -1;
@@ -730,11 +983,11 @@ public final class NavTextParser {
         sb.append(",\"artBase64\":");
         appendJsonString(sb, includeArt ? media.artBase64 : "");
         sb.append(",\"artMime\":");
-        appendJsonString(sb, media.artMime);
+        appendJsonString(sb, includeArt ? media.artMime : "");
         sb.append(",\"artHash\":");
-        appendJsonString(sb, media.artHash);
+        appendJsonString(sb, includeArt ? media.artHash : "");
         sb.append(",\"artSource\":");
-        appendJsonString(sb, media.artSource);
+        appendJsonString(sb, includeArt ? media.artSource : "");
         sb.append(",\"updatedAtMs\":").append(media.updatedAtMs);
         sb.append('}');
         return sb.toString();

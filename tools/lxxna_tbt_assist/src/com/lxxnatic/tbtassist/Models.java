@@ -30,6 +30,12 @@ public final class Models {
                     }
                 }
             }
+            if (pkg.startsWith("com.skt.tmap.")) {
+                return TMAP;
+            }
+            if (pkg.startsWith("com.nhn.android.nmap") || pkg.startsWith("com.nhn.android.navermap")) {
+                return NAVER_MAP;
+            }
             return null;
         }
     }
@@ -57,16 +63,28 @@ public final class Models {
         public final String text;
         public final String contentDescription;
         public final boolean isImage;
+        public final int leftPx;
         public final int topPx;
+        public final int windowWidthPx;
+        public final int windowHeightPx;
         public final int screenHeightPx;
 
         public ViewNodeHint(String viewId, String text, String contentDescription,
                             boolean isImage, int topPx, int screenHeightPx) {
+            this(viewId, text, contentDescription, isImage, 0, topPx, 1080, screenHeightPx, screenHeightPx);
+        }
+
+        public ViewNodeHint(String viewId, String text, String contentDescription,
+                            boolean isImage, int leftPx, int topPx,
+                            int windowWidthPx, int windowHeightPx, int screenHeightPx) {
             this.viewId = viewId == null ? "" : viewId;
             this.text = text == null ? "" : text;
             this.contentDescription = contentDescription == null ? "" : contentDescription;
             this.isImage = isImage;
+            this.leftPx = leftPx;
             this.topPx = topPx;
+            this.windowWidthPx = windowWidthPx;
+            this.windowHeightPx = windowHeightPx;
             this.screenHeightPx = screenHeightPx;
         }
     }
@@ -229,12 +247,16 @@ public final class Models {
         public final String lastMediaResult;
         public final long lastMediaSentMs;
         public final String lastPingResult;
+        public final String notifDiag;
+        public final String a11yDiag;
+        public final String mediaDiag;
         public final List<String> logs;
 
         public BridgeStatus(boolean serviceRunning, String targetIp, String ipSource,
                             boolean tmapActive, boolean naverActive, TbtSnapshot activeTbt,
                             MediaSnapshot media, String lastTbtResult, long lastTbtSentMs,
                             String lastMediaResult, long lastMediaSentMs, String lastPingResult,
+                            String notifDiag, String a11yDiag, String mediaDiag,
                             List<String> logs) {
             this.serviceRunning = serviceRunning;
             this.targetIp = targetIp == null ? "" : targetIp;
@@ -248,6 +270,9 @@ public final class Models {
             this.lastMediaResult = lastMediaResult == null ? "대기" : lastMediaResult;
             this.lastMediaSentMs = lastMediaSentMs;
             this.lastPingResult = lastPingResult == null ? "" : lastPingResult;
+            this.notifDiag = notifDiag == null ? "" : notifDiag;
+            this.a11yDiag = a11yDiag == null ? "" : a11yDiag;
+            this.mediaDiag = mediaDiag == null ? "" : mediaDiag;
             this.logs = logs;
         }
     }
