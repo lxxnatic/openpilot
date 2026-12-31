@@ -1,7 +1,7 @@
 """Select only the lateral channel. Longitudinal admission stays in carrot_cruise."""
 import math
 
-from openpilot.cereal import log
+from cereal import log
 from openpilot.selfdrive.controls.lib.carrot_cruise import uses_steering
 
 LCS = log.LaneChangeState

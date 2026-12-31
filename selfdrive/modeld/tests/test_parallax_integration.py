@@ -58,9 +58,6 @@ def _install_cereal_stub(monkeypatch):
   monkeypatch.setitem(sys.modules, "cereal", fake_cereal)
   monkeypatch.setitem(sys.modules, "cereal.log", fake_log)
   monkeypatch.setitem(sys.modules, "cereal.car", fake_car)
-  monkeypatch.setitem(sys.modules, "openpilot.cereal", fake_cereal)
-  monkeypatch.setitem(sys.modules, "openpilot.cereal.log", fake_log)
-  monkeypatch.setitem(sys.modules, "openpilot.cereal.car", fake_car)
 
 
 class FakeSM:
@@ -476,3 +473,34 @@ def test_strips_c_compiles_cleanly():
       check=True,
     )
     assert out_so.is_file() and out_so.stat().st_size > 0
+
+
+def test_parallax_runtime_imports_resolve_without_openpilot_cereal(monkeypatch):
+  _ensure_paths()
+  for name in list(sys.modules):
+    if name == "openpilot.cereal" or name.startswith("openpilot.cereal."):
+      monkeypatch.delitem(sys.modules, name, raising=False)
+  monkeypatch.delitem(sys.modules, "openpilot.selfdrive.controls.lib.parallax_steering", raising=False)
+  _install_cereal_stub(monkeypatch)
+
+  ps_mod = importlib.import_module("openpilot.selfdrive.controls.lib.parallax_steering")
+  assert hasattr(ps_mod, "ParallaxSteering")
+  assert "openpilot.cereal" not in sys.modules
+
+  from openpilot.common.time_helpers import boottime_ns
+  ts = boottime_ns()
+  assert isinstance(ts, int) and ts > 0
+
+  sensors_mod = importlib.import_module("openpilot.selfdrive.modeld.parallax.sensors")
+  assert hasattr(sensors_mod, "Sensors")
+
+  from openpilot.selfdrive.modeld.parallax import policy
+  fake_params_mod = types.ModuleType("openpilot.common.params")
+  fake_params_mod.Params = FakeParams
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", fake_params_mod)
+
+  import openpilot.jetlink_models as jm
+  monkeypatch.setattr(jm, "selected_sha", lambda _params: policy.PARALLAX_SHA)
+  assert policy.prepare(Mock()) is True
+  monkeypatch.setattr(jm, "selected_sha", lambda _params: "0" * 64)
+  assert policy.prepare(Mock()) is False

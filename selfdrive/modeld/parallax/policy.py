@@ -13,8 +13,9 @@ STOPPED_SPEED_MIN = float(np.float32(-.002))  # CarState.vEgo is a Float32 on th
 
 def prepare(log):
   try:
-    from openpilot.common.jetson_model import read_spec
-    return read_spec()['sha256'] == PARALLAX_SHA
+    from openpilot.common.params import Params
+    from openpilot.jetlink_models import selected_sha
+    return selected_sha(Params()) == PARALLAX_SHA
   except Exception:
     log.exception("Parallax unavailable, retaining standard control")
     return False
