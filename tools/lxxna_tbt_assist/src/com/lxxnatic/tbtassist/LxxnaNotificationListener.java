@@ -89,6 +89,7 @@ public class LxxnaNotificationListener extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         BridgeStateStore.get().addLog("알림 접근 서비스 연결됨");
+        AutoStartManager.get().ensureStarted(this);
         attachMediaSessions();
         scanActiveNotifications();
     }
@@ -116,6 +117,9 @@ public class LxxnaNotificationListener extends NotificationListenerService {
         String pkg = sbn.getPackageName();
         NavApp app = NavApp.fromPackage(pkg);
         if (app != null) {
+            if (!BridgeStateStore.get().isServiceRunning()) {
+                AutoStartManager.get().nudgeCheck(this);
+            }
             parseNavNotification(app, sbn);
             return;
         }

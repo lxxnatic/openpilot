@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
  */
 public class CommaBridgeService extends Service {
     public static final String ACTION_START = "com.lxxnatic.tbtassist.START";
+    public static final String ACTION_AUTO_START = "com.lxxnatic.tbtassist.AUTO_START";
     public static final String ACTION_STOP = "com.lxxnatic.tbtassist.STOP";
     public static final String ACTION_TEST_TBT = "com.lxxnatic.tbtassist.TEST_TBT";
     public static final String ACTION_TEST_CONNECTION = "com.lxxnatic.tbtassist.TEST_CONNECTION";
@@ -46,7 +47,8 @@ public class CommaBridgeService extends Service {
     private static final int UDP_TBT_PORT = 7706;
     private static final int HTTP_NAVI_PORT = 7713;
     private static final int HTTP_MEDIA_PORT = 7000;
-    private static final Pattern JSON_IP_PATTERN = Pattern.compile("\"ip\"\\s*:\\s*\"([0-9.]+)\"");
+    private static final long IDLE_HEALTH_AFTER_MS = 30_000L;
+    private static final long IDLE_HEALTH_INTERVAL_MS = 20_000L;
 
     private static final class HttpResult {
         final int code;
@@ -65,6 +67,10 @@ public class CommaBridgeService extends Service {
     private volatile boolean testConnRequested = false;
     private volatile TbtSnapshot activeTestTbt = null;
     private volatile long activeTestTbtUntilMs = 0L;
+    private volatile boolean startedByAuto = false;
+    private volatile long lastCommaSeenMs = 0L;
+    private volatile long netLostAtMs = 0L;
+    private long lastIdleHealthCheckMs = 0L;
     private long lastNaviTimestampMs = 0L;
 
     private AppConfig config;
@@ -103,12 +109,27 @@ public class CommaBridgeService extends Service {
         String action = intent != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             config.setServiceWanted(false);
-            stopBridge();
+            stopBridge(true);
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ACTION_AUTO_START.equals(action)) {
+            if (!running.get()) {
+                startedByAuto = true;
+                lastCommaSeenMs = System.currentTimeMillis();
+                netLostAtMs = 0L;
+                lastIdleHealthCheckMs = 0L;
+                AutoStartManager.get().onBridgeServiceStarting(false);
+                startBridge();
+            } else {
+                wakeSender();
+            }
+            return START_STICKY;
+        }
         if (ACTION_TEST_TBT.equals(action)) {
             if (!running.get()) {
+                startedByAuto = false;
+                AutoStartManager.get().onBridgeServiceStarting(true);
                 startBridge();
             }
             testTbtRequested = true;
@@ -117,20 +138,24 @@ public class CommaBridgeService extends Service {
         }
         if (ACTION_TEST_CONNECTION.equals(action)) {
             if (!running.get()) {
+                startedByAuto = false;
+                AutoStartManager.get().onBridgeServiceStarting(true);
                 startBridge();
             }
             testConnRequested = true;
             wakeSender();
             return START_STICKY;
         }
+        startedByAuto = false;
         config.setServiceWanted(true);
+        AutoStartManager.get().onBridgeServiceStarting(true);
         startBridge();
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        stopBridge();
+        stopBridge(false);
         super.onDestroy();
     }
 
@@ -158,12 +183,13 @@ public class CommaBridgeService extends Service {
         senderThread.start();
     }
 
-    private void stopBridge() {
+    private void stopBridge(boolean manualStop) {
         if (!running.compareAndSet(true, false)) {
             return;
         }
         activeTestTbt = null;
         activeTestTbtUntilMs = 0L;
+        startedByAuto = false;
         BridgeStateStore.get().setWakeCallback(null);
         final String clearIp = BridgeStateStore.get().resolveTargetIp(config, System.currentTimeMillis());
         if (!clearIp.isEmpty() && sentActiveTbt) {
@@ -186,6 +212,7 @@ public class CommaBridgeService extends Service {
         }
         BridgeStateStore.get().setServiceRunning(false);
         stopForeground(STOP_FOREGROUND_REMOVE);
+        AutoStartManager.get().onBridgeServiceStopped(this, manualStop);
     }
 
     private void wakeSender() {
@@ -210,19 +237,13 @@ public class CommaBridgeService extends Service {
                         DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                         sock.receive(pkt);
                         String text = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8);
-                        if (!text.contains("Carrot2") && !text.contains("navi_http_port") && !text.contains("\"ip\"")) {
-                            continue;
-                        }
-                        String ip = "";
-                        Matcher m = JSON_IP_PATTERN.matcher(text);
-                        if (m.find()) {
-                            ip = m.group(1);
-                        }
-                        if (ip.isEmpty() || "0.0.0.0".equals(ip) || "127.0.0.1".equals(ip)) {
-                            ip = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "";
-                        }
-                        if (ip != null && !ip.isEmpty() && !"0.0.0.0".equals(ip)) {
-                            BridgeStateStore.get().updateDiscoveredIp(ip, System.currentTimeMillis());
+                        String senderIp = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "";
+                        String ip = AutoStartPolicy.parseDiscoveryPacketIp(text, senderIp);
+                        if (!ip.isEmpty()) {
+                            long now = System.currentTimeMillis();
+                            lastCommaSeenMs = now;
+                            config.setLastKnownIp(ip);
+                            BridgeStateStore.get().updateDiscoveredIp(ip, now);
                         }
                     } catch (java.net.SocketTimeoutException ignored) {
                         // Continue waiting for UDP 7705 broadcast.
@@ -253,6 +274,35 @@ public class CommaBridgeService extends Service {
             try {
                 long now = System.currentTimeMillis();
                 String ip = BridgeStateStore.get().resolveTargetIp(config, now);
+                if (startedByAuto) {
+                    boolean hasLocalNet = AutoStartManager.hasLocalLanNetwork(this);
+                    if (hasLocalNet) {
+                        netLostAtMs = 0L;
+                        if (!ip.isEmpty()
+                                && (now - lastCommaSeenMs) >= IDLE_HEALTH_AFTER_MS
+                                && (now - lastIdleHealthCheckMs) >= IDLE_HEALTH_INTERVAL_MS) {
+                            lastIdleHealthCheckMs = now;
+                            HttpResult naviHealth = httpGet("http://" + ip + ":" + HTTP_NAVI_PORT + "/health", 1000, 1000);
+                            boolean ok = naviHealth.code == 200;
+                            if (!ok) {
+                                HttpResult mediaHealth = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/health", 1000, 1000);
+                                ok = mediaHealth.code == 200;
+                            }
+                            if (ok) {
+                                lastCommaSeenMs = System.currentTimeMillis();
+                                config.setLastKnownIp(ip);
+                            }
+                        }
+                    } else if (netLostAtMs == 0L) {
+                        netLostAtMs = now;
+                    }
+                    if (AutoStartPolicy.shouldAutoStop(startedByAuto, hasLocalNet, now, lastCommaSeenMs, netLostAtMs)) {
+                        BridgeStateStore.get().addLog("comma 네트워크 연결 해제됨 → 자동 대기 전환");
+                        stopBridge(false);
+                        stopSelf();
+                        break;
+                    }
+                }
                 if (testConnRequested) {
                     testConnRequested = false;
                     runConnectionTest(ip);
@@ -325,6 +375,8 @@ public class CommaBridgeService extends Service {
                 lastTbtKey = key;
                 lastTbtIp = ip;
                 lastTbtPostMs = now;
+                lastCommaSeenMs = now;
+                config.setLastKnownIp(ip);
                 String statusMsg;
                 if (usingTest) {
                     int remSec = Math.max(1, (int) Math.ceil((activeTestTbtUntilMs - now) / 1000.0));
@@ -386,6 +438,8 @@ public class CommaBridgeService extends Service {
             sentActiveMedia = true;
             lastMediaKey = key;
             lastMediaIp = ip;
+            lastCommaSeenMs = now;
+            config.setLastKnownIp(ip);
             String artStatus = extractJsonString(res.body, "artStatus");
             int artBytes = extractJsonInt(res.body, "artBytes");
             boolean artPreserved = extractJsonBool(res.body, "artPreserved");
@@ -438,6 +492,10 @@ public class CommaBridgeService extends Service {
         long rtt = System.currentTimeMillis() - t0;
         HttpResult mediaHealth = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/health", 1800, 1800);
         HttpResult mediaDiag = httpGet("http://" + ip + ":" + HTTP_MEDIA_PORT + "/phone/media/diagnostics", 1800, 1800);
+        if (naviRes.code == 200 || mediaHealth.code == 200) {
+            lastCommaSeenMs = System.currentTimeMillis();
+            config.setLastKnownIp(ip);
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("연결 테스트(").append(ip).append(", ").append(rtt).append("ms): ");
         sb.append("TBT=").append(naviRes.code == 200 ? "OK" : "ERR " + naviRes.code);

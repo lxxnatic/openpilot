@@ -48,6 +48,7 @@ public final class BridgeStateStore {
     private volatile String a11yOverlayDiag = "";
     private volatile String a11yVisualDiag = "";
     private volatile String mediaDiag = "아직 감지된 미디어 없음";
+    private volatile String autoStartDiag = "대기";
     private volatile MediaSnapshot media = null;
     private volatile Bitmap mediaPreviewBitmap = null;
     private volatile Runnable wakeCallback = null;
@@ -237,6 +238,21 @@ public final class BridgeStateStore {
         notifyChanged(false);
     }
 
+    public void setAutoStartDiag(String diag) {
+        if (diag == null || diag.isEmpty()) {
+            return;
+        }
+        if (diag.equals(this.autoStartDiag)) {
+            return;
+        }
+        this.autoStartDiag = diag;
+        notifyChanged(false);
+    }
+
+    public String getAutoStartDiag() {
+        return autoStartDiag;
+    }
+
     public void addLog(String message) {
         if (message == null || message.isEmpty()) {
             return;
@@ -285,12 +301,14 @@ public final class BridgeStateStore {
     public String buildDiagnosticsReport(AppConfig config, long nowMs) {
         BridgeStatus st = snapshot(config, nowMs);
         StringBuilder sb = new StringBuilder(2048);
-        sb.append("=== LXXNA TBT Assist v1.0.2 진단 ===\n");
+        sb.append("=== LXXNA TBT Assist v1.0.3 진단 ===\n");
         sb.append("서비스: ").append(st.serviceRunning ? "실행 중" : "중지됨")
                 .append(" | IP: ").append(st.targetIp.isEmpty() ? "(없음)" : st.targetIp)
                 .append(" (").append(st.ipSource).append(")\n");
+        sb.append("자동 시작 상태: ").append(autoStartDiag).append('\n');
         sb.append("설정: TBT=").append(config.isTbtEnabled() ? "ON" : "OFF")
                 .append(", 미디어=").append(config.isMediaEnabled() ? "ON" : "OFF")
+                .append(", 자동시작=").append(config.isAutoStartEnabled() ? "ON" : "OFF")
                 .append(", 우선순위=").append(config.getPriority().displayName).append('\n');
         sb.append("활성 내비: 티맵=").append(st.tmapActive ? "ON" : "OFF")
                 .append(", 네이버=").append(st.naverActive ? "ON" : "OFF").append('\n');

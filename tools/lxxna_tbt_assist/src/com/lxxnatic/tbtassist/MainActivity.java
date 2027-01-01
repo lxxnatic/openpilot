@@ -76,6 +76,7 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
     private Button prioNaverBtn;
     private TextView detectTmapText;
     private TextView detectNaverText;
+    private Switch autoStartSwitch;
     private Switch autoDiscoverSwitch;
     private EditText manualIpEdit;
     private TextView pingResultText;
@@ -102,12 +103,14 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         config = new AppConfig(this);
         buildUi();
         BridgeStateStore.get().addListener(this);
+        AutoStartManager.get().ensureStarted(this);
         renderState();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        AutoStartManager.get().ensureStarted(this);
         uiHandler.post(refreshTicker);
         renderState();
     }
@@ -281,6 +284,19 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         // --- 4. Comma Connection Card ---
         LinearLayout connCard = card();
         connCard.addView(sectionTitle("콤마 연결 설정"));
+        autoStartSwitch = switchRow(connCard, "자동 전송 시작", "동일 Wi-Fi·핫스팟에서 comma 감지 시 자동으로 전송 시작",
+                config.isAutoStartEnabled(), checked -> {
+                    config.setAutoStartEnabled(checked);
+                    BridgeStateStore.get().addLog("자동 전송 시작 " + (checked ? "ON" : "OFF"));
+                    if (checked) {
+                        AutoStartManager.get().onAutoStartEnabled(this);
+                    } else {
+                        AutoStartManager.get().onAutoStartDisabled();
+                    }
+                    BridgeStateStore.get().notifySettingsChanged();
+                    renderState();
+                });
+        connCard.addView(divider(dp(8)));
         autoDiscoverSwitch = switchRow(connCard, "자동 탐색 (UDP 7705)", "같은 Wi-Fi/핫스팟의 comma 자동 인식",
                 config.isAutoDiscover(), checked -> {
                     config.setAutoDiscover(checked);
@@ -313,6 +329,7 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
             config.setManualIp(ip);
             BridgeStateStore.get().addLog(ip.isEmpty() ? "수동 IP 삭제" : "수동 IP 저장: " + ip);
             BridgeStateStore.get().notifySettingsChanged();
+            AutoStartManager.get().nudgeCheck(this);
             Toast.makeText(this, "IP가 저장되었습니다", Toast.LENGTH_SHORT).show();
             renderState();
         });
@@ -407,6 +424,7 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         if (running) {
             sendServiceAction(CommaBridgeService.ACTION_STOP);
         } else {
+            AutoStartManager.get().onManualStartRequested();
             if (!isNotificationListenerEnabled()) {
                 Toast.makeText(this, "먼저 알림 접근 권한을 허용해 주세요", Toast.LENGTH_LONG).show();
             }
@@ -470,10 +488,14 @@ public class MainActivity extends Activity implements BridgeStateStore.Listener 
         BridgeStatus st = BridgeStateStore.get().snapshot(config, now);
         boolean a11yOk = isAccessibilityEnabled();
 
-        if (!st.targetIp.isEmpty()) {
+        if (st.serviceRunning && !st.targetIp.isEmpty()) {
             stylePill(connBadge, st.targetIp + " (" + st.ipSource + ")", C_GREEN, C_GREEN_BG);
         } else if (st.serviceRunning) {
             stylePill(connBadge, "comma 탐색 중", C_AMBER, C_AMBER_BG);
+        } else if (config.isAutoStartEnabled() && AutoStartManager.get().isSuppressedOnCurrentNetwork(this)) {
+            stylePill(connBadge, "수동 중지됨", C_MUTED, Color.parseColor("#182233"));
+        } else if (config.isAutoStartEnabled()) {
+            stylePill(connBadge, "자동 대기 중", C_ACCENT, C_ACCENT_BG);
         } else {
             stylePill(connBadge, "중지됨", C_MUTED, Color.parseColor("#182233"));
         }

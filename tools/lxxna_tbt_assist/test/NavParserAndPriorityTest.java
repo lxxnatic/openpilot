@@ -1,3 +1,5 @@
+import com.lxxnatic.tbtassist.AutoStartPolicy;
+import com.lxxnatic.tbtassist.AutoStartPolicy.Ipv4Prefix;
 import com.lxxnatic.tbtassist.Models.MediaSnapshot;
 import com.lxxnatic.tbtassist.Models.NavApp;
 import com.lxxnatic.tbtassist.Models.NavPriority;
@@ -340,6 +342,66 @@ public class NavParserAndPriorityTest {
         eq(classifySynthetic("uturn"), 14, "TurnIconClassifier uturn");
         eq(classifySynthetic("roundabout"), 131, "TurnIconClassifier roundabout");
         eq(classifySynthetic("blank"), -1, "TurnIconClassifier blank");
+
+        // 22. AutoStartPolicy pure-Java tests.
+        eq(AutoStartPolicy.parseDiscoveryPacketIp("{\"server\":\"Carrot2\",\"ip\":\"192.168.15.15\"}", "192.168.15.20"),
+                "192.168.15.15", "discovery valid JSON IP");
+        eq(AutoStartPolicy.parseDiscoveryPacketIp("{\"navi_http_port\":7713,\"ip\":\"0.0.0.0\"}", "192.168.43.88"),
+                "192.168.43.88", "discovery fallback on 0.0.0.0");
+        eq(AutoStartPolicy.parseDiscoveryPacketIp("{\"navi_http_port\":7713,\"ip\":\"127.0.0.1\"}", "192.168.43.88"),
+                "192.168.43.88", "discovery fallback on 127.0.0.1");
+        eq(AutoStartPolicy.parseDiscoveryPacketIp("{\"hello\":\"world\"}", "192.168.15.20"),
+                "", "discovery rejects non-comma payload");
+        eq(AutoStartPolicy.parseDiscoveryPacketIp("{\"ip\":\"999.1.1.1\"}", "127.0.0.1"),
+                "", "discovery rejects invalid and loopback IP");
+
+        check(AutoStartPolicy.isPrivateLanIpv4("10.0.0.5"), "10.x private");
+        check(AutoStartPolicy.isPrivateLanIpv4("172.16.4.2"), "172.16.x private");
+        check(AutoStartPolicy.isPrivateLanIpv4("192.168.15.15"), "192.168.x private");
+        check(!AutoStartPolicy.isPrivateLanIpv4("172.32.0.1"), "172.32.x not RFC1918");
+        check(!AutoStartPolicy.isPrivateLanIpv4("100.64.1.1"), "CGNAT not private LAN");
+        check(!AutoStartPolicy.isPrivateLanIpv4("8.8.8.8"), "public IP not private LAN");
+
+        check(AutoStartPolicy.isLocalLanInterfaceName("wlan0"), "wlan0 LAN");
+        check(AutoStartPolicy.isLocalLanInterfaceName("ap0"), "ap0 LAN");
+        check(AutoStartPolicy.isLocalLanInterfaceName("swlan0"), "swlan0 LAN");
+        check(AutoStartPolicy.isLocalLanInterfaceName("rndis0"), "rndis0 LAN");
+        check(AutoStartPolicy.isLocalLanInterfaceName("eth0"), "eth0 LAN");
+        check(!AutoStartPolicy.isLocalLanInterfaceName("rmnet_data0"), "rmnet excluded");
+        check(!AutoStartPolicy.isLocalLanInterfaceName("tun0"), "tun excluded");
+        check(!AutoStartPolicy.isLocalLanInterfaceName("lo"), "lo excluded");
+        check(!AutoStartPolicy.isLocalLanInterfaceName("ccmni0"), "ccmni excluded");
+        check(AutoStartPolicy.isExcludedInterfaceName("rmnet_data1"), "rmnet is excluded");
+
+        Ipv4Prefix pHome = Ipv4Prefix.fromBytes(new byte[]{(byte) 192, (byte) 168, 15, 22}, 24);
+        Ipv4Prefix pHotspot = Ipv4Prefix.fromBytes(new byte[]{10, 10, 0, 1}, 24);
+        Ipv4Prefix pDup = Ipv4Prefix.fromBytes(new byte[]{(byte) 192, (byte) 168, 15, 99}, 24);
+        List<Ipv4Prefix> singleList = Collections.singletonList(pHome);
+        check(AutoStartPolicy.isSameSubnet("192.168.15.15", singleList), "same /24 matches");
+        check(!AutoStartPolicy.isSameSubnet("192.168.16.15", singleList), "different /24 rejected");
+        eq(AutoStartPolicy.computeNetworkSignature(Arrays.asList(pHome, pHotspot, pDup)),
+                "10.10.0.0/24,192.168.15.0/24", "signature sorted and deduplicated");
+        eq(AutoStartPolicy.computeNetworkSignature(Collections.emptyList()), "", "empty signature");
+
+        check(AutoStartPolicy.shouldAutoStart(true, false, "192.168.15.0/24", ""), "auto-start allowed");
+        check(!AutoStartPolicy.shouldAutoStart(false, false, "192.168.15.0/24", ""), "auto-start disabled");
+        check(!AutoStartPolicy.shouldAutoStart(true, true, "192.168.15.0/24", ""), "already running");
+        check(!AutoStartPolicy.shouldAutoStart(true, false, "192.168.15.0/24", "192.168.15.0/24"),
+                "suppressed on same network");
+        check(AutoStartPolicy.shouldAutoStart(true, false, "10.10.0.0/24", "192.168.15.0/24"),
+                "allowed on new network after leaving suppressed one");
+
+        long t0 = 1_000_000L;
+        check(!AutoStartPolicy.shouldAutoStop(false, false, t0 + 120_000L, t0, t0),
+                "manual start never auto-stops");
+        check(!AutoStartPolicy.shouldAutoStop(true, false, t0 + 14_999L, t0, t0),
+                "auto-stop waits full 15s after net loss");
+        check(AutoStartPolicy.shouldAutoStop(true, false, t0 + 15_000L, t0, t0),
+                "auto-stop triggers at 15s net loss");
+        check(!AutoStartPolicy.shouldAutoStop(true, true, t0 + 89_999L, t0, 0L),
+                "auto-stop waits full 90s unreachable");
+        check(AutoStartPolicy.shouldAutoStop(true, true, t0 + 90_000L, t0, 0L),
+                "auto-stop triggers at 90s unreachable");
 
         // Print media payload line for optional cross-language Python check.
         System.out.println("ALL_PASSED:" + passed);

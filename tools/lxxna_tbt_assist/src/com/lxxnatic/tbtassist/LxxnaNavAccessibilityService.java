@@ -103,6 +103,7 @@ public class LxxnaNavAccessibilityService extends AccessibilityService {
         config = new AppConfig(this);
         serviceConnected = true;
         BridgeStateStore.get().addLog("접근성 보조 서비스 연결됨 (티맵/네이버지도 전용)");
+        AutoStartManager.get().ensureStarted(this);
         mainHandler.removeCallbacks(pollRunnable);
         mainHandler.postDelayed(pollRunnable, 400L);
     }
@@ -207,6 +208,9 @@ public class LxxnaNavAccessibilityService extends AccessibilityService {
 
         if (captures.isEmpty()) {
             return;
+        }
+        if (!BridgeStateStore.get().isServiceRunning()) {
+            AutoStartManager.get().nudgeCheck(this);
         }
 
         Map<NavApp, List<WindowCapture>> byApp = new EnumMap<>(NavApp.class);

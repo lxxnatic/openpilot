@@ -13,6 +13,8 @@ public final class AppConfig {
     private static final String KEY_AUTO_DISCOVER = "auto_discover";
     private static final String KEY_MANUAL_IP = "manual_ip";
     private static final String KEY_SERVICE_WANTED = "service_wanted";
+    private static final String KEY_AUTO_START = "auto_start_enabled";
+    private static final String KEY_LAST_KNOWN_IP = "last_known_ip";
 
     private final SharedPreferences prefs;
 
@@ -66,5 +68,21 @@ public final class AppConfig {
 
     public void setServiceWanted(boolean wanted) {
         prefs.edit().putBoolean(KEY_SERVICE_WANTED, wanted).apply();
+    }
+
+    public boolean isAutoStartEnabled() {
+        return prefs.getBoolean(KEY_AUTO_START, true);
+    }
+
+    public void setAutoStartEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_AUTO_START, enabled).apply();
+    }
+
+    public String getLastKnownIp() {
+        return prefs.getString(KEY_LAST_KNOWN_IP, "").trim();
+    }
+
+    public void setLastKnownIp(String ip) {
+        prefs.edit().putString(KEY_LAST_KNOWN_IP, ip == null ? "" : ip.trim()).apply();
     }
 }
