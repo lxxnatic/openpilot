@@ -562,13 +562,16 @@ class Layout3DrawMixin(ParkDrawMixin):
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View | None, alpha: float = 1.0) -> None:
-    if view is not None and view.tbt_mode in (1, 2) and view.nav > 0.0:
-      alpha *= 1.0 - view.nav
-    if alpha <= 0.01:
-      return
+    nav = float(view.nav) if (view is not None and view.tbt_mode in (1, 2)) else 0.0
     text = L3.clock_text(self._l3_epoch())
-    self._l3_text(text, L3.DESIGN_W * 0.5, _oy(L3.CLOCK_CY), 42.0, L3.with_alpha(L3.WHITE, alpha), "regular",
-                  spacing_em=0.03)
+    center_a = alpha * (1.0 - nav)
+    if center_a > 0.01:
+      self._l3_text(text, L3.DESIGN_W * 0.5, _oy(L3.CLOCK_CY), 42.0, L3.with_alpha(L3.WHITE, center_a), "regular",
+                    spacing_em=0.03)
+    tbt_a = alpha * nav
+    if tbt_a > 0.01:
+      self._l3_text(text, L3.TBT_CLOCK_X, L3.TBT_CLOCK_Y, L3.TBT_CLOCK_SIZE,
+                    L3.with_alpha(L3.TBT_CLOCK_COLOR, tbt_a), "medium", anchor="center", spacing_em=0.02)
 
   def _l3_epoch(self) -> float | None:
     return None   # now (tests pin a time)
@@ -712,7 +715,7 @@ class Layout3DrawMixin(ParkDrawMixin):
     self._l3_top_bottom_border(x0, y0, w, h, L3.TBT_BORDER_W, L3.TBT_BORDER, a)
 
     prog = guidance.turn_progress
-    if prog is not None and 0.0 < prog <= 1.0:
+    if L3.TBT_APPROACH_BAR and prog is not None and 0.0 < prog <= 1.0:
       inset = max(2.0, r * 0.7)
       bar_x = x0 + inset
       bar_w = max(0.0, w - 2.0 * inset)
@@ -723,15 +726,22 @@ class Layout3DrawMixin(ParkDrawMixin):
                       fill=L3.with_alpha(L3.TBT_BAR_FILL, a))
 
     icon_cx = x0 + L3.TBT_PAD + L3.TBT_ICON * 0.5
-    self._l3_turn_icon(L3.turn_icon_kind(guidance.turn_info), icon_cx, cy - 2.0, L3.TBT_ICON,
-                       L3.with_alpha(L3.TBT_BORDER, a))
+    if L3.TBT_ICON_GLOW:
+      glow_r = L3.TBT_ICON * 0.68
+      self._l3_radial(
+        icon_cx, cy, glow_r, glow_r,
+        ((0.0, L3.rgba(138, 218, 255, 0.36)), (0.55, L3.rgba(138, 218, 255, 0.14)), (1.0, L3.rgba(138, 218, 255, 0.0))),
+        0.0, 360.0, alpha=a, segments=28,
+      )
+    self._l3_turn_icon(L3.turn_icon_kind(guidance.turn_info), icon_cx, cy, L3.TBT_ICON,
+                       L3.with_alpha(L3.TBT_ICON_COLOR, a))
 
     dist_x = x0 + L3.TBT_PAD + L3.TBT_ICON + 16.0
     text_x = dist_x
     if dist_val:
       val_w, _ = self._l3_measure(dist_val, L3.TBT_VALUE_SIZE, "semibold_num", -0.03)
       unit_w, _ = self._l3_measure(dist_unit, L3.TBT_UNIT_SIZE, "medium")
-      baseline = cy + (L3_ASCENT - 0.5) * L3.TBT_VALUE_SIZE * L3_EM_TO_RAYLIB - 2.0
+      baseline = cy + (L3_ASCENT - 0.5) * L3.TBT_VALUE_SIZE * L3_EM_TO_RAYLIB
       main_c = L3.with_alpha(L3.TBT_TEXT_MAIN, a)
       muted_c = L3.with_alpha(L3.TBT_TEXT_MUTED, a)
       self._l3_text_baseline(dist_val, dist_x, baseline, L3.TBT_VALUE_SIZE, main_c, "semibold_num", -0.03)
@@ -739,23 +749,23 @@ class Layout3DrawMixin(ParkDrawMixin):
       div_x = dist_x + max(112.0, val_w + unit_w + 18.0)
       div_h = max(36.0, h * 0.54)
       rl.draw_rectangle_rec(
-        rl.Rectangle(div_x, cy - div_h * 0.5 - 1.0, L3.TBT_DIVIDER_W, div_h),
+        rl.Rectangle(div_x, cy - div_h * 0.5, L3.TBT_DIVIDER_W, div_h),
         rl.Color(*L3.with_alpha(L3.TBT_DIVIDER, a)),
       )
       text_x = div_x + 18.0
 
     box_w = max(80.0, (x0 + w - L3.TBT_PAD) - text_x)
     if road and label and road != label:
-      self._l3_marquee(road, text_x, cy - 16.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold",
-                       view.t, box_w=box_w, align="left")
-      self._l3_marquee(label, text_x, cy + 16.0, L3.TBT_LABEL_SIZE, L3.with_alpha(L3.TBT_LABEL_COLOR, a), "regular",
-                       view.t, box_w=box_w, align="left")
+      self._l3_marquee(road, text_x, cy - L3.TBT_LABEL_SIZE * 0.68, L3.TBT_ROAD_SIZE,
+                       L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold", view.t, box_w=box_w, align="left")
+      self._l3_marquee(label, text_x, cy + L3.TBT_ROAD_SIZE * 0.62, L3.TBT_LABEL_SIZE,
+                       L3.with_alpha(L3.TBT_LABEL_COLOR, a), "regular", view.t, box_w=box_w, align="left")
     elif road or label:
-      self._l3_marquee(road or label, text_x, cy - 2.0, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold",
+      self._l3_marquee(road or label, text_x, cy, L3.TBT_ROAD_SIZE, L3.with_alpha(L3.TBT_TEXT_MAIN, a), "semibold",
                        view.t, box_w=box_w, align="left")
 
     has_next = guidance.next_turn_info is not None and (guidance.next_turn_distance_m or 0.0) > 0.0
-    if has_next:
+    if L3.TBT_SHOW_NEXT and has_next:
       nw, nh, nr = L3.NEXT_W, L3.NEXT_H, L3.NEXT_R
       nx = x0 + (w - nw) * 0.5
       ny = y0 + h + L3.NEXT_GAP

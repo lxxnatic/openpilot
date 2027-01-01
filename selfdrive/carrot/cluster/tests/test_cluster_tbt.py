@@ -187,7 +187,7 @@ def test_draw_layout3_tbt_geometry_and_gating(monkeypatch, ar_navi_mode, tbt_mod
   sys.modules.pop("cluster_layout3_draw", None)
   import cluster_layout3_draw as L3D
 
-  recorded = {"steps": [], "rounded": [], "rounded_lines": [], "linear": [], "grid": [], "text": []}
+  recorded = {"steps": [], "rounded": [], "rounded_lines": [], "linear": [], "grid": [], "radial": [], "text": []}
 
   class Harness(L3D.Layout3DrawMixin):
     def __init__(self):
@@ -230,6 +230,9 @@ def test_draw_layout3_tbt_geometry_and_gating(monkeypatch, ar_navi_mode, tbt_mod
     def _l3_grid(self, xs, ys, color_at):
       recorded["grid"].append((list(xs), list(ys)))
 
+    def _l3_radial(self, cx, cy, rx, ry, stops, a0, a1, alpha=1.0, segments=40):
+      recorded["radial"].append((cx, cy, rx, ry, alpha))
+
     def _l3_pill(self, x, y, w, h, fill=None):
       recorded["rounded"].append((x, y, w, h, h * 0.5, fill, None, 0.0))
 
@@ -267,28 +270,37 @@ def test_draw_layout3_tbt_geometry_and_gating(monkeypatch, ar_navi_mode, tbt_mod
   assert ("l3.turn" in recorded["steps"]) == (tbt_mode in (1, 2))
   assert ("l3.route" in recorded["steps"]) == (tbt_mode == 1)
 
-  # Clock is hidden when TBT card is active (nav == 1.0), visible when tbt_mode == 0.
-  clock_drawn = any(item[0] == L3.clock_text(0.0) for item in recorded["text"])
-  assert clock_drawn == (tbt_mode == 0)
+  # Clock sits at top-center (960, 56) when TBT is off, and moves to custom (1864, 30) @ 40px when TBT is active.
+  clock_items = [item for item in recorded["text"] if item[0] == L3.clock_text(0.0)]
+  assert len(clock_items) == 1
+  _, clk_x, clk_y, clk_size, clk_col = clock_items[0]
+  if tbt_mode == 0:
+    assert clk_x == pytest.approx(960.0) and clk_y == pytest.approx(56.0) and clk_size == pytest.approx(42.0)
+  else:
+    assert clk_x == pytest.approx(1864.0) and clk_y == pytest.approx(30.0) and clk_size == pytest.approx(40.0)
+    assert clk_col == (255, 255, 255, 235)
 
   if tbt_mode in (1, 2):
-    # Main card 580x76 @ y=10 with no rounded outline (topBottom gradient border only).
-    main = next(r for r in recorded["rounded"] if r[2] == pytest.approx(580.0) and r[3] == pytest.approx(76.0))
-    assert main[0] == pytest.approx(670.0) and main[1] == pytest.approx(10.0) and main[4] == pytest.approx(10.0)
+    # Main card 590x110 @ (665, 10), radius 6, 25% opacity, topBottom gradient border (2.5px) only.
+    main = next(r for r in recorded["rounded"] if r[2] == pytest.approx(590.0) and r[3] == pytest.approx(110.0))
+    assert main[0] == pytest.approx(665.0) and main[1] == pytest.approx(10.0) and main[4] == pytest.approx(6.0)
+    assert main[5] == (8, 13, 22, 64)
     assert main[6] is None
-    # Secondary bottom card 200x40 @ y=101 centered under main card.
-    nxt = next(r for r in recorded["rounded"] if r[2] == pytest.approx(200.0) and r[3] == pytest.approx(40.0))
-    assert nxt[0] == pytest.approx(860.0) and nxt[1] == pytest.approx(101.0) and nxt[4] == pytest.approx(10.0)
-    assert nxt[6] is None
+    # Secondary next-turn card and inner approach progress bar are disabled.
+    assert not any(r[2] == pytest.approx(188.0) and r[3] == pytest.approx(36.0) for r in recorded["rounded"])
+    assert not any(r[3] == pytest.approx(4.0) for r in recorded["rounded"])
     assert not recorded["rounded_lines"]
-    # Horizontal top/bottom border strips for both cards.
-    tb = [ln for ln in recorded["linear"] if ln[5] is True and ln[3] <= 2.0]
-    assert len(tb) == 4
+    # Horizontal top/bottom border strips for main card only (2 strips, thickness 2.5px).
+    tb = [ln for ln in recorded["linear"] if ln[5] is True and ln[3] == pytest.approx(2.5)]
+    assert len(tb) == 2
+    # Icon glow radial drawn behind icon center (665 + 26 + 26 = 717, cy = 65).
+    assert any(cx == pytest.approx(717.0) and cy == pytest.approx(65.0) for cx, cy, _rx, _ry, _a in recorded["radial"])
   if tbt_mode == 1:
-    # Bottom frameless feathered gradient scrim.
+    # Bottom frameless feathered gradient scrim + 544px wide, 7px tall arrival bar.
     assert any(xs[-1] - xs[0] >= 700.0 and ys[-1] == pytest.approx(480.0) for xs, ys in recorded["grid"])
     assert any("도착 " in item[0] for item in recorded["text"])
     assert any(item[0] == "09:15" for item in recorded["text"])
+    assert L3.ARRIVAL_BAR_W == pytest.approx(544.0) and L3.ARRIVAL_BAR_H == pytest.approx(7.0)
 
 
 def _load_carrot_serv(monkeypatch):
