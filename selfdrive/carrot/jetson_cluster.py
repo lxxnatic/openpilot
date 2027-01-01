@@ -62,15 +62,22 @@ from cluster_jetson_protocol import (
   MSG_MEDIA_ART,
   MSG_ROAD_HEVC,
   MSG_SNAPSHOT,
+  MSG_SYNC_BUNDLE,
+  MSG_SYNC_INFO,
+  MSG_SYNC_REQUEST,
   pack_map_here,
   pack_map_tile,
   pack_map_way,
   pack_media_art,
   pack_road_hevc,
+  pack_sync_bundle,
+  pack_sync_info,
   send_frame,
   snapshot_to_payload,
   unpack_client_status,
+  unpack_sync_request,
 )
+from cluster_jetson_sync import build_sync_bundle, compute_sync_manifest_summary
 from cluster_vector_tile import HudTileFetcher
 
 ACTIVE_MARKER = Path("/dev/shm/lxxnatic-jetson-hud.active")
@@ -155,11 +162,17 @@ def _resolve_frame_theme_and_brightness(
 
 
 class _StatusReader:
-  """Non-blocking reader for small MSG_CLIENT_STATUS frames sent back from Jetson."""
+  """Non-blocking reader for small control frames sent back from Jetson."""
 
   def __init__(self) -> None:
     self._buf = bytearray()
     self.status = CLIENT_STATUS_PANEL
+    self._sync_request: tuple[str, str] | None = None
+
+  def pop_sync_request(self) -> tuple[str, str] | None:
+    req = self._sync_request
+    self._sync_request = None
+    return req
 
   def poll(self, sock: socket.socket) -> bool:
     """Drain any incoming bytes; returns False if the peer closed the connection."""
@@ -187,6 +200,11 @@ class _StatusReader:
       if kind == MSG_CLIENT_STATUS:
         try:
           self.status = unpack_client_status(payload)
+        except ValueError:
+          pass
+      elif kind == MSG_SYNC_REQUEST:
+        try:
+          self._sync_request = unpack_sync_request(payload)
         except ValueError:
           pass
     return True
@@ -223,10 +241,11 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
   last_way_t = 0.0
   tile_fetcher: HudTileFetcher | None = None
   sent_tiles: set[tuple[int, int, int]] = set()
+  sent_sync_bundle_hash: str | None = None
 
-  def send_blocking(kind: int, payload: bytes) -> None:
+  def send_blocking(kind: int, payload: bytes, *, timeout: float = 2.0) -> None:
     conn.setblocking(True)
-    conn.settimeout(2.0)
+    conn.settimeout(timeout)
     try:
       send_frame(conn, kind, payload)
     finally:
@@ -238,10 +257,33 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
     sent_keyframe = False
 
   try:
+    try:
+      sync_hash, sync_file_count = compute_sync_manifest_summary(OPENPILOT_ROOT)
+      if sync_hash:
+        send_blocking(MSG_SYNC_INFO, pack_sync_info(sync_hash, sync_file_count))
+    except Exception as exc:
+      print(f"[jetson_cluster] failed to advertise HUD sync manifest: {exc}", flush=True)
+
     while not stop_flag[0]:
       now = time.monotonic()
       if not status_reader.poll(conn):
         break
+
+      sync_req = status_reader.pop_sync_request()
+      if sync_req is not None:
+        try:
+          bundle_hash, bundle_files, bundle_bytes = build_sync_bundle(OPENPILOT_ROOT)
+          if bundle_hash and bundle_hash != sent_sync_bundle_hash:
+            send_blocking(MSG_SYNC_BUNDLE, pack_sync_bundle(bundle_hash, bundle_bytes), timeout=10.0)
+            sent_sync_bundle_hash = bundle_hash
+            print(
+              f"[jetson_cluster] sent HUD sync bundle ({bundle_hash[:12]}, {len(bundle_bytes)} bytes, {bundle_files} files) to {peer[0]}",
+              flush=True,
+            )
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+          raise
+        except Exception as exc:
+          print(f"[jetson_cluster] failed to build/send HUD sync bundle: {exc}", flush=True)
 
       if now - last_meta_t >= PARAM_POLL_S:
         meta = _read_hud_meta(params)

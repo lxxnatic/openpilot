@@ -42,6 +42,16 @@ sudo bash tools/jetson_cluster/install_jetson_cluster.sh
 
 ---
 
+## 자동 코드 동기화 (Comma → Jetson USB-NCM)
+
+초기 설치(또는 1회 `sudo bash tools/jetson_cluster/install_jetson_cluster.sh --code-only`) 이후에는 **Jetson에 인터넷/Wi-Fi나 SSH 연결이 없어도** 콤마 4를 업데이트(`git pull`)하면 기존 USB-NCM 브리지(`192.168.60.1:7720`)로 HUD 코드(`selfdrive/carrot/cluster/`, `tools/jetson_cluster/`)가 자동 동기화됩니다.
+
+- 접속 직후 해시가 다르면 압축 번들을 수신해 SHA-256 검증, 문법·임포트 검사 통과 후 원자적으로 교체합니다.
+- `run_cluster_host.py` 런처가 재시작하며, 새 버전이 반복 실패하면 `.sync_prev`로 자동 롤백하고 해당 해시를 재요청하지 않습니다.
+- `apt`/`pip` 패키지, 폰트/아이콘, `udev`, `systemd` 유닛이 바뀐 경우에만 수동으로 `install_jetson_cluster.sh` (코드만 빠르게 반영할 때는 `--code-only`)를 실행하면 됩니다.
+
+---
+
 ## 상태 확인 및 문제 해결
 
 ```bash
@@ -62,3 +72,4 @@ lsusb | grep 1cbe
 - `JETSON_HUD_CODEC=h264` (`h264` 실패 시 자동 `jpeg` 폴백, 강제 JPEG는 `jpeg`)
 - `JETSON_HUD_HOST=192.168.60.1` (Wi-Fi 테스트 시 콤마 IP로 임시 변경 가능)
 - `JETSON_HUD_ROTATE=0` (모니터가 180° 뒤집혀 장착된 경우 systemd drop-in으로 `180` 설정)
+- `JETSON_HUD_AUTO_SYNC=1` (`0`으로 설정 시 Comma → Jetson 자동 코드 동기화 비활성화)

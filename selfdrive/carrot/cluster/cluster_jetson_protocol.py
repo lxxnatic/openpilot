@@ -19,7 +19,8 @@ except ModuleNotFoundError:
 
 DEFAULT_JETSON_HUD_HOST = "192.168.60.1"
 DEFAULT_JETSON_HUD_PORT = 7720
-MAX_FRAME_PAYLOAD_BYTES = 4 * 1024 * 1024
+MAX_FRAME_PAYLOAD_BYTES = 8 * 1024 * 1024
+SYNC_PROTOCOL_VERSION = 1
 
 # Message types (1-byte kind in "!BI" frame header)
 MSG_SNAPSHOT = 1        # Comma -> Jetson: JSON state + params + ArInput + RouteGuidance
@@ -29,6 +30,9 @@ MSG_MAP_HERE = 4        # Comma -> Jetson: !5d (t_s, lat, lon, bearing_deg, spee
 MSG_MAP_WAY = 5         # Comma -> Jetson: !I count + 2*N float64 (lat, lon) navRoute points
 MSG_CLIENT_STATUS = 6   # Jetson -> Comma: !BB (status: 0=off, 1=panel_ready, 2=panel_ar_ready; reserved=0)
 MSG_MAP_TILE = 7        # Comma -> Jetson: !BII (z, tx, ty) + raw/gzipped MVT .pbf bytes
+MSG_SYNC_INFO = 8       # Comma -> Jetson: JSON {v, h, n} manifest hash + file count
+MSG_SYNC_REQUEST = 9    # Jetson -> Comma: JSON {v, have, want} request code bundle
+MSG_SYNC_BUNDLE = 10    # Comma -> Jetson: 32-byte SHA-256 digest + raw gzipped tar bytes
 
 CLIENT_STATUS_OFF = 0
 CLIENT_STATUS_PANEL = 1
@@ -376,3 +380,49 @@ def unpack_map_tile(payload: bytes) -> tuple[int, int, int, bytes]:
     raise ValueError("truncated map_tile payload")
   z, tx, ty = _TILE_HDR.unpack_from(payload, 0)
   return int(z), int(tx), int(ty), payload[_TILE_HDR.size:]
+
+
+def pack_sync_info(manifest_hash: str, file_count: int) -> bytes:
+  return json.dumps(
+    {"v": SYNC_PROTOCOL_VERSION, "h": str(manifest_hash), "n": int(file_count)},
+    separators=(",", ":"),
+  ).encode("utf-8")
+
+
+def unpack_sync_info(payload: bytes) -> tuple[str, int]:
+  data = json.loads(payload.decode("utf-8"))
+  if not isinstance(data, dict):
+    raise ValueError("invalid sync_info payload")
+  manifest_hash = str(data.get("h") or "")
+  file_count = int(data.get("n", 0))
+  return manifest_hash, file_count
+
+
+def pack_sync_request(have_hash: str, want_hash: str) -> bytes:
+  return json.dumps(
+    {"v": SYNC_PROTOCOL_VERSION, "have": str(have_hash), "want": str(want_hash)},
+    separators=(",", ":"),
+  ).encode("utf-8")
+
+
+def unpack_sync_request(payload: bytes) -> tuple[str, str]:
+  data = json.loads(payload.decode("utf-8"))
+  if not isinstance(data, dict):
+    raise ValueError("invalid sync_request payload")
+  return str(data.get("have") or ""), str(data.get("want") or "")
+
+
+def pack_sync_bundle(manifest_hash: str, tar_gz_bytes: bytes) -> bytes:
+  if len(manifest_hash) != 64:
+    raise ValueError("sync bundle hash must be 64 hex characters")
+  digest = bytes.fromhex(manifest_hash)
+  if len(digest) != 32:
+    raise ValueError("sync bundle digest must be 32 bytes")
+  return digest + bytes(tar_gz_bytes)
+
+
+def unpack_sync_bundle(payload: bytes) -> tuple[str, bytes]:
+  if len(payload) < 32:
+    raise ValueError("truncated sync_bundle payload")
+  return payload[:32].hex(), payload[32:]
+

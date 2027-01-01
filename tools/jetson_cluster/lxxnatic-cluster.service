@@ -2,6 +2,8 @@
 Description=LXXNATIC Jetson Orin Nano External Cluster HUD Host
 After=network-online.target lxxnatic-cluster-xorg.service
 Wants=lxxnatic-cluster-xorg.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
 
 [Service]
 Type=simple
@@ -13,9 +15,10 @@ Environment=JETSON_HUD_PORT=7720
 Environment=JETSON_HUD_FPS=20
 Environment=JETSON_HUD_CODEC=h264
 Environment=JETSON_HUD_ROTATE=0
-WorkingDirectory=/opt/lxxnatic-cluster/app/tools/jetson_cluster
+Environment=JETSON_HUD_AUTO_SYNC=1
+WorkingDirectory=/opt/lxxnatic-cluster/app
 ExecStartPre=/bin/sleep 1
-ExecStart=/opt/lxxnatic-cluster/venv/bin/python /opt/lxxnatic-cluster/app/tools/jetson_cluster/jetson_cluster_host.py
+ExecStart=/opt/lxxnatic-cluster/venv/bin/python /opt/lxxnatic-cluster/run_cluster_host.py
 Restart=always
 RestartSec=2
 

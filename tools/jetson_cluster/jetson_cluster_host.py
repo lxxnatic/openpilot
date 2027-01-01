@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from collections import OrderedDict
+from collections.abc import Callable
 import os
 from pathlib import Path
 import signal
@@ -73,7 +74,11 @@ from cluster_jetson_protocol import (
   MSG_MEDIA_ART,
   MSG_ROAD_HEVC,
   MSG_SNAPSHOT,
+  MSG_SYNC_BUNDLE,
+  MSG_SYNC_INFO,
+  MSG_SYNC_REQUEST,
   pack_client_status,
+  pack_sync_request,
   read_frame,
   send_frame,
   snapshot_from_payload,
@@ -82,6 +87,19 @@ from cluster_jetson_protocol import (
   unpack_map_way,
   unpack_media_art,
   unpack_road_hevc,
+  unpack_sync_bundle,
+  unpack_sync_info,
+)
+from cluster_jetson_sync import (
+  SyncValidationError,
+  apply_sync_bundle,
+  can_auto_sync,
+  cleanup_stale_stage_dirs,
+  compute_sync_manifest_summary,
+  has_pending_sync,
+  is_sync_hash_rejected,
+  mark_sync_healthy,
+  record_rejected_sync_hash,
 )
 from cluster_live import standby_state
 from cluster_models import ClusterUiState
@@ -98,15 +116,32 @@ from jetson_road_video import JetsonRoadVideoHub, decoder_available
 ART_CACHE_MAX = 16
 COMMA_STALE_SLEEP_S = 15.0
 BRIGHTNESS_RESEND_S = 5.0
+SYNC_HEALTHY_UPTIME_S = 15.0
+SYNC_PENDING_MAX_SESSION_ERRORS = 2
 
 
 class CommaBridgeClient:
   """Auto-reconnecting TCP receiver feeding snapshots, album art, HEVC road frames, and minimap data."""
 
-  def __init__(self, host: str, port: int, video_hub: JetsonRoadVideoHub) -> None:
+  def __init__(
+    self,
+    host: str,
+    port: int,
+    video_hub: JetsonRoadVideoHub,
+    *,
+    app_root: Path | None = None,
+    auto_sync: bool = False,
+    local_sync_hash: str = "",
+    on_sync_applied: Callable[[str], None] | None = None,
+  ) -> None:
     self.host = host
     self.port = int(port)
     self.video_hub = video_hub
+    self._app_root = app_root
+    self._auto_sync = bool(auto_sync)
+    self._local_sync_hash = str(local_sync_hash or "")
+    self._on_sync_applied = on_sync_applied
+    self._session_rejected_hashes: set[str] = set()
 
     self._lock = threading.Lock()
     self._state: ClusterUiState = standby_state()
@@ -184,6 +219,8 @@ class CommaBridgeClient:
         print(f"[jetson_cluster_host] connected to comma bridge {self.host}:{self.port}", flush=True)
 
         last_status_t = 0.0
+        sync_requested_hash: str | None = None
+        logged_sync_hash: str | None = None
         while not self._stop:
           last_status_t = self._send_status_if_needed(sock, last_status_t)
           try:
@@ -222,6 +259,60 @@ class CommaBridgeClient:
             self.video_hub.push_map_way(unpack_map_way(payload))
           elif kind == MSG_MAP_TILE:
             self.video_hub.push_map_tile(*unpack_map_tile(payload))
+          elif kind == MSG_SYNC_INFO:
+            remote_hash, remote_files = unpack_sync_info(payload)
+            if not self._auto_sync or self._app_root is None or not remote_hash:
+              continue
+            if remote_hash == self._local_sync_hash:
+              if logged_sync_hash != remote_hash:
+                print(f"[jetson_cluster_host] HUD code up to date ({remote_hash[:12]})", flush=True)
+                logged_sync_hash = remote_hash
+            elif remote_hash in self._session_rejected_hashes or is_sync_hash_rejected(self._app_root, remote_hash):
+              if logged_sync_hash != remote_hash:
+                print(
+                  f"[jetson_cluster_host] skipping previously rejected HUD update {remote_hash[:12]}",
+                  flush=True,
+                )
+                logged_sync_hash = remote_hash
+            elif sync_requested_hash != remote_hash:
+              sync_requested_hash = remote_hash
+              print(
+                f"[jetson_cluster_host] HUD update available "
+                f"({self._local_sync_hash[:12]} -> {remote_hash[:12]}, {remote_files} files); requesting bundle",
+                flush=True,
+              )
+              send_frame(sock, MSG_SYNC_REQUEST, pack_sync_request(self._local_sync_hash, remote_hash))
+          elif kind == MSG_SYNC_BUNDLE:
+            if not self._auto_sync or self._app_root is None:
+              continue
+            bundle_hash, tar_bytes = unpack_sync_bundle(payload)
+            if (
+              not bundle_hash
+              or bundle_hash == self._local_sync_hash
+              or bundle_hash in self._session_rejected_hashes
+              or is_sync_hash_rejected(self._app_root, bundle_hash)
+            ):
+              continue
+            try:
+              apply_sync_bundle(
+                self._app_root,
+                bundle_hash,
+                tar_bytes,
+                prev_hash=self._local_sync_hash,
+              )
+            except (SyncValidationError, Exception) as exc:
+              print(f"[jetson_cluster_host] HUD update {bundle_hash[:12]} rejected: {exc}", flush=True)
+              self._session_rejected_hashes.add(bundle_hash)
+              record_rejected_sync_hash(self._app_root, bundle_hash)
+            else:
+              print(
+                f"[jetson_cluster_host] HUD update {bundle_hash[:12]} verified and installed; restarting service...",
+                flush=True,
+              )
+              if self._on_sync_applied is not None:
+                self._on_sync_applied(bundle_hash)
+              self._stop = True
+              break
       except OSError as exc:
         if not self._stop:
           print(f"[jetson_cluster_host] waiting for comma {self.host}:{self.port} ({exc})", flush=True)
@@ -312,7 +403,13 @@ def _open_usb_output(
   return "jpeg", None, jpeg
 
 
-def _run_session(args: argparse.Namespace, bridge: CommaBridgeClient, ar_ready: bool, stop_flag: list[bool]) -> None:
+def _run_session(
+  args: argparse.Namespace,
+  bridge: CommaBridgeClient,
+  ar_ready: bool,
+  stop_flag: list[bool],
+  on_healthy: Callable[[bool], None] | None = None,
+) -> None:
   window_mode = bool(args.window)
   usb_display: TuringUsbDisplay | None = None
   h264_pipeline: H264UsbPipeline | None = None
@@ -325,7 +422,10 @@ def _run_session(args: argparse.Namespace, bridge: CommaBridgeClient, ar_ready: 
     found_pid = find_supported_usb_product(expected_pid) or find_supported_usb_product(None)
     if found_pid is None:
       bridge.set_client_status(CLIENT_STATUS_OFF)
-      time.sleep(2.0)
+      for _ in range(10):
+        if stop_flag[0]:
+          return
+        time.sleep(0.2)
       return
     print(f"[jetson_cluster_host] found {product_label(found_pid)} on Jetson USB", flush=True)
     usb_display = TuringUsbDisplay(
@@ -385,6 +485,8 @@ def _run_session(args: argparse.Namespace, bridge: CommaBridgeClient, ar_ready: 
             pass
           panel_sleeping = True
           last_brightness = 0
+        if on_healthy is not None:
+          on_healthy(False)
         time.sleep(0.25)
         continue
 
@@ -420,6 +522,9 @@ def _run_session(args: argparse.Namespace, bridge: CommaBridgeClient, ar_ready: 
         jpeg_pipeline.wait_for_capacity(timeout=0.5)
         rgba, img_w, img_h = renderer.render_to_rgba_bytes(state, portrait_upload=True)
         jpeg_pipeline.submit_rgba(rgba, img_w, img_h)
+
+      if on_healthy is not None:
+        on_healthy(True)
 
       elapsed = time.perf_counter() - frame_t0
       if elapsed < frame_interval:
@@ -459,6 +564,7 @@ def main() -> None:
   parser.add_argument("--codec", choices=("h264", "jpeg"), default=os.environ.get("JETSON_HUD_CODEC", "h264"))
   parser.add_argument("--jpeg-quality", type=int, default=72)
   parser.add_argument("--window", action="store_true", help="Render to local desktop window instead of TURZX USB")
+  parser.add_argument("--no-auto-sync", action="store_true", help="Disable automatic HUD code sync from comma")
   args = parser.parse_args()
 
   stop_flag = [False]
@@ -469,6 +575,45 @@ def main() -> None:
   signal.signal(signal.SIGTERM, _handle_signal)
   signal.signal(signal.SIGINT, _handle_signal)
 
+  app_root = Path(__file__).resolve().parents[2]
+  env_auto_sync = os.environ.get("JETSON_HUD_AUTO_SYNC", "1").strip().lower() not in ("0", "false", "no", "off")
+  auto_sync_enabled = False
+  local_sync_hash = ""
+  if not env_auto_sync:
+    print("[jetson_cluster_host] auto-sync disabled via JETSON_HUD_AUTO_SYNC", flush=True)
+  elif args.no_auto_sync:
+    print("[jetson_cluster_host] auto-sync disabled via --no-auto-sync", flush=True)
+  else:
+    eligible, reason = can_auto_sync(app_root)
+    if eligible:
+      cleanup_stale_stage_dirs(app_root.parent)
+      local_sync_hash, local_sync_files = compute_sync_manifest_summary(app_root)
+      if local_sync_hash:
+        auto_sync_enabled = True
+        print(
+          f"[jetson_cluster_host] auto-sync enabled (root={app_root}, hash={local_sync_hash[:12]}, files={local_sync_files})",
+          flush=True,
+        )
+      else:
+        print("[jetson_cluster_host] auto-sync disabled (empty local manifest)", flush=True)
+    else:
+      print(f"[jetson_cluster_host] auto-sync disabled ({reason})", flush=True)
+
+  sync_pending = has_pending_sync(app_root)
+  startup_mono = time.monotonic()
+  healthy_confirmed = False
+  consecutive_session_errors = 0
+  exit_code = 0
+
+  def confirm_healthy(rendered: bool) -> None:
+    nonlocal healthy_confirmed
+    if healthy_confirmed:
+      return
+    if rendered or (time.monotonic() - startup_mono) >= SYNC_HEALTHY_UPTIME_S:
+      healthy_confirmed = True
+      if sync_pending and mark_sync_healthy(app_root):
+        print(f"[jetson_cluster_host] synced HUD update confirmed healthy ({local_sync_hash[:12]})", flush=True)
+
   ar_ready = decoder_available()
   print(f"[jetson_cluster_host] starting (comma={args.host}:{args.port}, fps={args.fps}, ar_decoder={ar_ready})", flush=True)
 
@@ -478,20 +623,43 @@ def main() -> None:
   else:
     AR.open_video = None
 
-  bridge = CommaBridgeClient(args.host, args.port, video_hub)
+  bridge = CommaBridgeClient(
+    args.host,
+    args.port,
+    video_hub,
+    app_root=app_root,
+    auto_sync=auto_sync_enabled,
+    local_sync_hash=local_sync_hash,
+    on_sync_applied=lambda _h: stop_flag.__setitem__(0, True),
+  )
   bridge.start()
 
   try:
     while not stop_flag[0]:
       try:
-        _run_session(args, bridge, ar_ready, stop_flag)
+        _run_session(args, bridge, ar_ready, stop_flag, on_healthy=confirm_healthy)
       except Exception as exc:
+        consecutive_session_errors += 1
         print(f"[jetson_cluster_host] session error: {exc}; retrying in 2s", flush=True)
         traceback.print_exc()
+        if sync_pending and not healthy_confirmed and consecutive_session_errors >= SYNC_PENDING_MAX_SESSION_ERRORS:
+          print(
+            "[jetson_cluster_host] pending HUD update failed repeatedly before becoming healthy; exiting for rollback",
+            flush=True,
+          )
+          exit_code = 1
+          stop_flag[0] = True
+          break
         time.sleep(2.0)
+      else:
+        consecutive_session_errors = 0
+        confirm_healthy(False)
   finally:
     bridge.close()
     video_hub.close()
+
+  if exit_code != 0:
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
