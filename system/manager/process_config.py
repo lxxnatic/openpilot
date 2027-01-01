@@ -126,10 +126,11 @@ procs = [
   # downloads and compiles the driving model selected in carrot web (internal_model.py): offroad, or in P when asked to
   PythonProcess("internal_model_manager", "selfdrive.modeld.internal_model_manager", offroad_or_requested, enabled=TICI,
                 exec_in_drive=True),
-  NativeProcess(jetlink_adapter.OWNER, ".", [sys.executable, "-m", "openpilot.jetlink_adapter"],
-                jetlink_adapter.should_run, enabled=TICI and HARDWARE.get_device_type() == "mici"),
-  PythonProcess("jetlinkd", "selfdrive.modeld.jetlink.daemon", always_run,
-                enabled=TICI and HARDWARE.get_device_type() != "mici", restart_if_crash=True),
+  (NativeProcess(jetlink_adapter.OWNER, ".", [sys.executable, "-m", "openpilot.jetlink_adapter"],
+                 jetlink_adapter.should_run, enabled=TICI)
+   if HARDWARE.get_device_type() == "mici" else
+   PythonProcess("jetlinkd", "selfdrive.modeld.jetlink.daemon", always_run,
+                 enabled=TICI, restart_if_crash=True)),
   PythonProcess("jetson_maintenance", "selfdrive.carrot.jetson_maintenance", always_run,
                 enabled=TICI and HARDWARE.get_device_type() != "mici", restart_if_crash=True),
   PythonProcess("comma_remote", "selfdrive.carrot.comma_remote", enable_comma_remote, enabled=TICI, restart_if_crash=True),

@@ -517,4 +517,184 @@ def test_hud_publisher_sensor_theme_snapshot_roundtrip():
     assert decoded_wall == float(wall_now)
 
 
+def test_process_config_single_jetlinkd_per_device(monkeypatch):
+  import importlib.util
 
+  class _StubProc:
+    def __init__(self, name, *args, enabled=True, **kwargs):
+      self.name = name
+      self.args = args
+      self.enabled = enabled
+      self.kwargs = kwargs
+
+  class _NativeProc(_StubProc):
+    pass
+
+  class _PythonProc(_StubProc):
+    pass
+
+  class _DaemonProc(_StubProc):
+    pass
+
+  fake_cereal = types.ModuleType("cereal")
+  fake_cereal.car = types.SimpleNamespace(CarParams=object)
+  fake_params = types.ModuleType("openpilot.common.params")
+  fake_params.Params = object
+  fake_parked = types.ModuleType("openpilot.system.manager.parked_model")
+  fake_parked.offroad_or_requested = lambda *a, **k: False
+  fake_process = types.ModuleType("openpilot.system.manager.process")
+  fake_process.NativeProcess = _NativeProc
+  fake_process.PythonProcess = _PythonProc
+  fake_process.DaemonProcess = _DaemonProc
+
+  monkeypatch.setitem(sys.modules, "cereal", fake_cereal)
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", fake_params)
+  monkeypatch.setitem(sys.modules, "openpilot.system.manager.parked_model", fake_parked)
+  monkeypatch.setitem(sys.modules, "openpilot.system.manager.process", fake_process)
+
+  for device_type, expected_cls in (("mici", _NativeProc), ("tizi", _PythonProc)):
+    fake_hw = types.ModuleType("openpilot.system.hardware")
+    fake_hw.HARDWARE = types.SimpleNamespace(get_device_type=lambda dt=device_type: dt)
+    fake_hw.PC = False
+    fake_hw.TICI = True
+    monkeypatch.setitem(sys.modules, "openpilot.system.hardware", fake_hw)
+
+    spec = importlib.util.spec_from_file_location(
+      f"_process_config_test_{device_type}", ROOT / "system" / "manager" / "process_config.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert len(mod.procs) == len(mod.managed_processes)
+    entry = mod.managed_processes["jetlinkd"]
+    assert isinstance(entry, expected_cls)
+    assert entry.enabled is True
+    if device_type == "tizi":
+      assert entry.args[0] == "selfdrive.modeld.jetlink.daemon"
+
+
+def test_turzx_jpeg_resize_and_rotate_180(monkeypatch):
+  import io
+  from PIL import Image
+  from cluster_usb_display import TuringUsbDisplay
+
+  def _fail_turbojpeg(*_args, **_kwargs):
+    raise AssertionError("auto turbojpeg must be bypassed when resize or rotation is needed")
+
+  fake_turbojpeg = types.ModuleType("turbojpeg")
+  fake_turbojpeg.TurboJPEG = _fail_turbojpeg
+  fake_turbojpeg.compress = _fail_turbojpeg
+  monkeypatch.setitem(sys.modules, "turbojpeg", fake_turbojpeg)
+
+  display = TuringUsbDisplay()
+  display.landscape_width = 1920
+  display.landscape_height = 462
+
+  frame = np.zeros((1920, 480, 4), dtype=np.uint8)
+  frame[:, :, 3] = 255
+  frame[0:40, 0:40, 0] = 255  # bright red block at top-left
+
+  monkeypatch.setenv("JETSON_HUD_ROTATE", "0")
+  jpeg_normal = display.encode_jpeg(frame.tobytes(), 480, 1920)
+  img_normal = Image.open(io.BytesIO(jpeg_normal))
+  assert img_normal.size == (462, 1920)
+  r_tl, _, b_tl = img_normal.getpixel((10, 10))
+  r_br, _, b_br = img_normal.getpixel((451, 1909))
+  assert r_tl > 200 and b_tl < 40
+  assert r_br < 40
+
+  monkeypatch.setenv("JETSON_HUD_ROTATE", "180")
+  jpeg_rot = display.encode_jpeg(frame.tobytes(), 480, 1920)
+  img_rot = Image.open(io.BytesIO(jpeg_rot))
+  assert img_rot.size == (462, 1920)
+  r_tl2, _, _ = img_rot.getpixel((10, 10))
+  r_br2, _, b_br2 = img_rot.getpixel((451, 1909))
+  assert r_tl2 < 40
+  assert r_br2 > 200 and b_br2 < 40
+
+
+def test_jetson_road_video_unpack_strips_uv_stride_padding():
+  from jetson_road_video import _unpack_yuv420p_planes
+
+  y_plane = np.full((768, 1344), 0x40, dtype=np.uint8)
+  y_plane[760:, :] = 0xFF
+  u_plane = np.full((384, 704), 0x80, dtype=np.uint8)
+  u_plane[:, 672:] = 0xFF
+  u_plane[380:, :] = 0xFF
+  v_plane = np.full((384, 704), 0x80, dtype=np.uint8)
+  v_plane[:, 672:] = 0xFF
+  v_plane[380:, :] = 0xFF
+
+  luma, (y_bytes, u_bytes, v_bytes), strides = _unpack_yuv420p_planes(
+    y_plane.tobytes(), u_plane.tobytes(), v_plane.tobytes(), 1344, 704, 704, (1344, 760)
+  )
+  assert luma.shape == (760, 1344)
+  assert luma.flags.c_contiguous
+  assert strides == (1344, 672, 672)
+  assert len(y_bytes) == 1344 * 760 and set(y_bytes) == {0x40}
+  assert len(u_bytes) == 672 * 380 and set(u_bytes) == {0x80}
+  assert len(v_bytes) == 672 * 380 and set(v_bytes) == {0x80}
+
+
+def test_jetson_cluster_host_ffmpeg_encoder_probe_and_fallback(monkeypatch):
+  import importlib.util
+  import subprocess
+
+  if importlib.util.find_spec("cluster_renderer") is None:
+    fake_renderer = types.ModuleType("cluster_renderer")
+    fake_renderer.ClusterUiRenderer = object
+    monkeypatch.setitem(sys.modules, "cluster_renderer", fake_renderer)
+  else:
+    try:
+      import cluster_renderer  # noqa: F401
+    except Exception:
+      fake_renderer = types.ModuleType("cluster_renderer")
+      fake_renderer.ClusterUiRenderer = object
+      monkeypatch.setitem(sys.modules, "cluster_renderer", fake_renderer)
+
+  spec = importlib.util.spec_from_file_location("_jetson_cluster_host_test", JETSON_TOOLS / "jetson_cluster_host.py")
+  mod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(mod)
+
+  monkeypatch.setattr(
+    subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=" V....D libx264  H.264\n")
+  )
+  assert mod._ffmpeg_has_encoder("ffmpeg", "libx264") is True
+
+  monkeypatch.setattr(
+    subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 0, stdout=" V....D libx264rgb  H.264 RGB\n")
+  )
+  assert mod._ffmpeg_has_encoder("ffmpeg", "libx264") is False
+
+  monkeypatch.setattr(
+    subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout=" V....D libx264  H.264\n")
+  )
+  assert mod._ffmpeg_has_encoder("ffmpeg", "libx264") is False
+
+  def _raise_oserror(*_a, **_k):
+    raise OSError("ffmpeg not found")
+
+  monkeypatch.setattr(subprocess, "run", _raise_oserror)
+  assert mod._ffmpeg_has_encoder("ffmpeg", "libx264") is False
+
+  class _FailH264:
+    def __init__(self, *args, **kwargs):
+      raise AssertionError("H264UsbPipeline must not be instantiated when libx264 is absent")
+
+  class _StubJpeg:
+    def __init__(self, usb_display):
+      self.usb_display = usb_display
+      self.started = False
+
+    def start(self):
+      self.started = True
+
+  monkeypatch.setattr(mod, "_ffmpeg_has_encoder", lambda *_a: False)
+  monkeypatch.setattr(mod, "H264UsbPipeline", _FailH264)
+  monkeypatch.setattr(mod, "AsyncJpegUsbPipeline", _StubJpeg)
+
+  dummy_display = object()
+  codec, h264, jpeg = mod._open_usb_output(dummy_display, "h264", 20)
+  assert codec == "jpeg"
+  assert h264 is None
+  assert isinstance(jpeg, _StubJpeg) and jpeg.started is True and jpeg.usb_display is dummy_display

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -236,43 +237,70 @@ class CommaBridgeClient:
         time.sleep(1.5)
 
 
+def _ffmpeg_has_encoder(ffmpeg_path: str, encoder: str) -> bool:
+  try:
+    result = subprocess.run(
+      [ffmpeg_path, "-hide_banner", "-encoders"],
+      stdout=subprocess.PIPE,
+      stderr=subprocess.DEVNULL,
+      text=True,
+      timeout=5,
+      check=False,
+    )
+    if result.returncode != 0:
+      return False
+    return any(
+      len(parts) >= 2 and parts[1] == encoder
+      for line in result.stdout.splitlines()
+      for parts in (line.split(),)
+    )
+  except (OSError, subprocess.SubprocessError):
+    return False
+
+
 def _open_usb_output(
   usb_display: TuringUsbDisplay,
   codec: str,
   fps: int,
 ) -> tuple[str, H264UsbPipeline | None, AsyncJpegUsbPipeline | None]:
   if codec == "h264":
-    try:
-      bitrate = "4M" if fps >= 20 else "3M"
-      h264 = H264UsbPipeline(
-        usb_display,
-        480,
-        1920,
-        DEFAULT_H264_ENCODER_ALIGN,
-        max(1, int(fps)),
-        bitrate,
-        1,
-        "ffmpeg",
-        DEFAULT_H264_LIBRARY,
-        DEFAULT_H264_FFMPEG,
-        "libx264",
-        DEFAULT_H264_DEVICE,
-        "rgba",
-        DEFAULT_H264_SLICE_MAX_BYTES,
-        DEFAULT_H264_RATE_CONTROL,
-        0,
-        0,
-        False,
-        True,
-        None,
-        False,
-        0.0,
+    if not _ffmpeg_has_encoder(DEFAULT_H264_FFMPEG, "libx264"):
+      print(
+        f"[jetson_cluster_host] {DEFAULT_H264_FFMPEG} lacks libx264; falling back to async JPEG",
+        flush=True,
       )
-      h264.start()
-      print(f"[jetson_cluster_host] TURZX USB H264 (ffmpeg libx264) started at {fps} FPS", flush=True)
-      return "h264", h264, None
-    except Exception as exc:
-      print(f"[jetson_cluster_host] H264 pipeline failed ({exc}); falling back to async JPEG", flush=True)
+    else:
+      try:
+        bitrate = "4M" if fps >= 20 else "3M"
+        h264 = H264UsbPipeline(
+          usb_display,
+          480,
+          1920,
+          DEFAULT_H264_ENCODER_ALIGN,
+          max(1, int(fps)),
+          bitrate,
+          1,
+          "ffmpeg",
+          DEFAULT_H264_LIBRARY,
+          DEFAULT_H264_FFMPEG,
+          "libx264",
+          DEFAULT_H264_DEVICE,
+          "rgba",
+          DEFAULT_H264_SLICE_MAX_BYTES,
+          DEFAULT_H264_RATE_CONTROL,
+          0,
+          0,
+          False,
+          True,
+          None,
+          False,
+          0.0,
+        )
+        h264.start()
+        print(f"[jetson_cluster_host] TURZX USB H264 (ffmpeg libx264) started at {fps} FPS", flush=True)
+        return "h264", h264, None
+      except Exception as exc:
+        print(f"[jetson_cluster_host] H264 pipeline failed ({exc}); falling back to async JPEG", flush=True)
 
   jpeg = AsyncJpegUsbPipeline(usb_display)
   jpeg.start()

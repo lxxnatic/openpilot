@@ -60,3 +60,4 @@ lsusb | grep 1cbe
 - `JETSON_HUD_FPS=20` (기본 20 FPS, 15~30 조절 가능)
 - `JETSON_HUD_CODEC=h264` (`h264` 실패 시 자동 `jpeg` 폴백, 강제 JPEG는 `jpeg`)
 - `JETSON_HUD_HOST=192.168.60.1` (Wi-Fi 테스트 시 콤마 IP로 임시 변경 가능)
+- `JETSON_HUD_ROTATE=0` (모니터가 180° 뒤집혀 장착된 경우 systemd drop-in으로 `180` 설정)

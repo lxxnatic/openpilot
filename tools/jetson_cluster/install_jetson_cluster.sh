@@ -6,7 +6,7 @@
 #
 # Installs:
 # - System packages: Xorg, ffmpeg, libusb-1.0, python3-venv (NO pycapnp/cereal needed!)
-# - /opt/lxxnatic-cluster/venv with numpy, raylib, av (PyAV HEVC), Pillow, pyusb, pyserial
+# - /opt/lxxnatic-cluster/venv with numpy, raylib, av (PyAV HEVC), Pillow, pyusb, pyserial, pycryptodome
 # - /opt/lxxnatic-cluster/app preserving selfdrive/carrot/cluster + fonts + icons + tools/jetson_cluster
 # - udev rules for TURZX 9.2" (1cbe:0092) and 12.3" (1cbe:0123)
 # - Headless Xorg (:1) using NVIDIA Tegra GPU driver when available (dummy fallback otherwise)
@@ -61,7 +61,8 @@ fi
   "av>=12.0" \
   "Pillow>=10.0" \
   "pyusb>=1.2" \
-  "pyserial>=3.5"
+  "pyserial>=3.5" \
+  "pycryptodome>=3.20"
 
 echo "[4/6] Installing TURZX USB udev rules..."
 install -m 0644 "${SCRIPT_DIR}/99-lxxnatic-turzx.rules" /etc/udev/rules.d/99-lxxnatic-turzx.rules

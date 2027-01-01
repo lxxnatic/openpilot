@@ -37,6 +37,23 @@ def decoder_available() -> bool:
     return False
 
 
+def _unpack_yuv420p_planes(
+  y_plane,
+  u_plane,
+  v_plane,
+  y_stride: int,
+  u_stride: int,
+  v_stride: int,
+  size: tuple[int, int],
+) -> tuple[np.ndarray, tuple[bytes, bytes, bytes], tuple[int, int, int]]:
+  w_out, h_out = size
+  cw, ch = w_out // 2, h_out // 2
+  luma = np.ascontiguousarray(np.frombuffer(bytes(y_plane), dtype=np.uint8).reshape(-1, y_stride)[:h_out, :w_out])
+  u_arr = np.ascontiguousarray(np.frombuffer(bytes(u_plane), dtype=np.uint8).reshape(-1, u_stride)[:ch, :cw])
+  v_arr = np.ascontiguousarray(np.frombuffer(bytes(v_plane), dtype=np.uint8).reshape(-1, v_stride)[:ch, :cw])
+  return luma, (luma.tobytes(), u_arr.tobytes(), v_arr.tobytes()), (w_out, cw, cw)
+
+
 class _VideoSession:
   """Lightweight handle returned by AR.open_video(pictures) so ArView.close() never tears down the TCP receiver."""
 
@@ -231,11 +248,9 @@ class JetsonRoadVideoHub:
 
         y_plane, u_plane, v_plane = frame.planes[0], frame.planes[1], frame.planes[2]
         y_stride, u_stride, v_stride = int(y_plane.line_size), int(u_plane.line_size), int(v_plane.line_size)
-        y_bytes = bytes(y_plane)
-        u_bytes = bytes(u_plane)
-        v_bytes = bytes(v_plane)
-
-        luma = np.frombuffer(y_bytes, dtype=np.uint8).reshape(frame.height, y_stride)[:size[1], :size[0]]
+        luma, (y_bytes, u_bytes, v_bytes), (y_stride, u_stride, v_stride) = _unpack_yuv420p_planes(
+          y_plane, u_plane, v_plane, y_stride, u_stride, v_stride, size
+        )
         dt = 0.0 if self._last_t is None else max(0.0, t_eof_s - self._last_t)
         self._last_t = t_eof_s
         lift = self._steady.update(luma, dt)

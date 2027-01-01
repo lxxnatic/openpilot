@@ -525,8 +525,13 @@ class TuringUsbDisplay:
             raise RuntimeError(f"TURZX USB H264 chunk upload failed: {exc}") from exc
 
     def encode_jpeg(self, rgba: Any, width: int, height: int) -> bytes:
+        target_w, target_h = self.landscape_height, self.landscape_width
+        needs_transform = (
+            (target_w > 0 and target_h > 0 and (width, height) != (target_w, target_h))
+            or os.environ.get("JETSON_HUD_ROTATE", "0") == "180"
+        )
         if self.jpeg_encoder == "turbojpeg" or (
-            self.jpeg_encoder == "auto" and not self._turbojpeg_unavailable
+            self.jpeg_encoder == "auto" and not self._turbojpeg_unavailable and not needs_transform
         ):
             try:
                 return self._encode_jpeg_turbojpeg(rgba, width, height)
@@ -585,6 +590,13 @@ class TuringUsbDisplay:
 
         profile_stage = self._profile_start()
         image = Image.frombuffer("RGB", (width, height), rgba, "raw", "RGBX", 0, 1)
+        target_w, target_h = self.landscape_height, self.landscape_width
+        if target_w > 0 and target_h > 0 and (width, height) != (target_w, target_h):
+            resample = getattr(Image, "Resampling", Image).BILINEAR
+            image = image.resize((target_w, target_h), resample)
+        if os.environ.get("JETSON_HUD_ROTATE", "0") == "180":
+            transpose = getattr(Image, "Transpose", Image).ROTATE_180
+            image = image.transpose(transpose)
         self._profile_add("usb.encode.rgba_to_rgbx_view", profile_stage)
         buffer = self._jpeg_buffer
         buffer.seek(0)
