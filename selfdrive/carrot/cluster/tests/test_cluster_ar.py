@@ -698,3 +698,329 @@ def test_jetson_cluster_host_ffmpeg_encoder_probe_and_fallback(monkeypatch):
   assert codec == "jpeg"
   assert h264 is None
   assert isinstance(jpeg, _StubJpeg) and jpeg.started is True and jpeg.usb_display is dummy_display
+
+
+def _pb_varint(n: int) -> bytes:
+  out = bytearray()
+  v = int(n)
+  while True:
+    b = v & 0x7F
+    v >>= 7
+    if v:
+      out.append(b | 0x80)
+    else:
+      out.append(b)
+      return bytes(out)
+
+
+def _pb_zigzag(s: int) -> int:
+  return (s << 1) ^ (s >> 63) if s < 0 else (s << 1)
+
+
+def _pb_field_bytes(field_no: int, data: bytes) -> bytes:
+  return _pb_varint((field_no << 3) | 2) + _pb_varint(len(data)) + data
+
+
+def _pb_field_varint(field_no: int, val: int) -> bytes:
+  return _pb_varint((field_no << 3) | 0) + _pb_varint(val)
+
+
+def _build_mvt_tile(layer_name: str, features: list[tuple[dict[str, str], list[tuple[int, int]]]], extent: int = 4096) -> bytes:
+  keys: list[str] = []
+  values: list[str] = []
+  key_idx: dict[str, int] = {}
+  val_idx: dict[str, int] = {}
+  layer_parts = [_pb_field_bytes(1, layer_name.encode("utf-8"))]
+  for tags, pts in features:
+    tag_bytes = bytearray()
+    for k, v in tags.items():
+      if k not in key_idx:
+        key_idx[k] = len(keys)
+        keys.append(k)
+      if v not in val_idx:
+        val_idx[v] = len(values)
+        values.append(v)
+      tag_bytes.extend(_pb_varint(key_idx[k]))
+      tag_bytes.extend(_pb_varint(val_idx[v]))
+    geom_bytes = bytearray()
+    x0, y0 = pts[0]
+    geom_bytes.extend(_pb_varint((1 << 3) | 1))  # MoveTo(1)
+    geom_bytes.extend(_pb_varint(_pb_zigzag(x0)))
+    geom_bytes.extend(_pb_varint(_pb_zigzag(y0)))
+    geom_bytes.extend(_pb_varint(((len(pts) - 1) << 3) | 2))  # LineTo(n-1)
+    cx, cy = x0, y0
+    for px, py in pts[1:]:
+      geom_bytes.extend(_pb_varint(_pb_zigzag(px - cx)))
+      geom_bytes.extend(_pb_varint(_pb_zigzag(py - cy)))
+      cx, cy = px, py
+    feat = (
+      _pb_field_bytes(2, bytes(tag_bytes))
+      + _pb_field_varint(3, 2)  # LINESTRING
+      + _pb_field_bytes(4, bytes(geom_bytes))
+    )
+    layer_parts.append(_pb_field_bytes(2, feat))
+  for k in keys:
+    layer_parts.append(_pb_field_bytes(3, k.encode("utf-8")))
+  for v in values:
+    layer_parts.append(_pb_field_bytes(4, _pb_field_bytes(1, v.encode("utf-8"))))
+  layer_parts.append(_pb_field_varint(5, extent))
+  return _pb_field_bytes(3, b"".join(layer_parts))
+
+
+def _load_cluster_ar_draw(monkeypatch):
+  if "pyray" not in sys.modules:
+    fake_rl = types.SimpleNamespace(Color=lambda *a: a, Vector2=lambda *a: a, Rectangle=lambda *a: a)
+    monkeypatch.setitem(sys.modules, "pyray", fake_rl)
+  import cluster_ar_draw as ARD
+
+  return ARD
+
+
+def test_ar_curtain_allows_lane_change_effect_and_handles_mode6_collision(monkeypatch):
+  ARD = _load_cluster_ar_draw(monkeypatch)
+
+  mixin = ARD.ArDrawMixin()
+  mixin._ar = types.SimpleNamespace(amount=1.0, on_road=1.0)
+
+  # Mode 4/5: lane-change effect (collision=False) ALWAYS draws; collision bar waits for road loss
+  mixin.set_ar_mode(True, navi=False, overlays=True)
+  assert mixin._ar_curtain(False) is True
+  assert mixin._ar_curtain(True) is False
+  mixin._ar.on_road = 0.0
+  assert mixin._ar_curtain(True) is True
+
+  # Mode 6 (pure vision): both lane-change effect AND collision red bar draw
+  mixin._ar.on_road = 1.0
+  mixin.set_ar_mode(True, navi=False, overlays=False)
+  assert mixin._ar_curtain(False) is True
+  assert mixin._ar_curtain(True) is True
+
+
+def test_mode6_pure_vision_skips_road_overlays(monkeypatch):
+  ARD = _load_cluster_ar_draw(monkeypatch)
+
+  calls: list[str] = []
+  monkeypatch.setattr(ARD, "lane_lines", lambda *a, **k: calls.append("lane_lines"))
+  monkeypatch.setattr(ARD, "path_band", lambda *a, **k: calls.append("path_band"))
+  monkeypatch.setattr(ARD, "stop_line", lambda *a, **k: calls.append("stop_line"))
+  monkeypatch.setattr(ARD, "lead_mark", lambda *a, **k: calls.append("lead_mark"))
+  monkeypatch.setattr(ARD, "blind_side", lambda *a, **k: calls.append("blind_side"))
+  monkeypatch.setattr(ARD, "turn_arrows", lambda *a, **k: calls.append("turn_arrows"))
+  monkeypatch.setattr(ARD, "shade", lambda *a, **k: "shade")
+  monkeypatch.setattr(ARD, "View", lambda *a, **k: object())
+
+  class _StubPicture:
+    def show(self, _frame, _lens, amount):
+      calls.append(f"picture:{amount}")
+
+  class _StubCanvas:
+    def at(self, _a):
+      pass
+
+    def add(self, _m):
+      pass
+
+    def draw(self):
+      pass
+
+  road = types.SimpleNamespace(stop_alpha=1.0, stop=12.0, lead=(18.0, 0.0), lead_alpha=1.0, lead_m=18.0)
+  ease = {"close": 0.0, "crash": 0.0, "driver": 0.0, "road": 1.0, "engaged": 1.0,
+          "left": 1.0, "right": 0.0, "left_danger": 0.0, "right_danger": 0.0}
+  ar = types.SimpleNamespace(
+    frame=types.SimpleNamespace(size=(1344, 760), lift=0.0),
+    road=road,
+    ease=ease,
+    canvas=_StubCanvas(),
+    picture=_StubPicture(),
+    rpy=(0.0, 0.0, 0.0),
+    on_road=1.0,
+    marks=[],
+    turn=(20.0, 20.0),
+    amount=1.0,
+  )
+  mixin = ARD.ArDrawMixin()
+  mixin._ar = ar
+  mixin._l3_now = lambda: 10.0
+  mixin._l3_bsd = lambda _s, v: calls.append(f"bsd:{v.bsd_left:.1f}")
+  mixin._ar_map = lambda: None
+  mixin.set_ar_mode(True, navi=False, overlays=False)
+
+  from dataclasses import dataclass
+
+  @dataclass
+  class _StubView:
+    bsd_left: float
+    bsd_right: float
+    tbt_mode: int
+    guidance: object
+    nav: float
+
+  view = _StubView(bsd_left=1.0, bsd_right=0.0, tbt_mode=1, guidance=None, nav=0.0)
+  mixin._ar_scene(types.SimpleNamespace(), view, 1.0)
+
+  assert "picture:1.0" in calls
+  assert "bsd:1.0" in calls
+  assert ar.marks == []
+  for forbidden in ("lane_lines", "path_band", "stop_line", "lead_mark", "blind_side", "turn_arrows"):
+    assert forbidden not in calls
+
+
+def test_mvt_decoder_openmaptiles_and_shortbread():
+  import gzip
+  import cluster_map as MAP
+  import cluster_vector_tile as VT
+
+  omt_raw = _build_mvt_tile("transportation", [
+    ({"class": "primary", "brunnel": "tunnel"}, [(0, 0), (1024, 1024)]),
+    ({"class": "motorway"}, [(500, 500), (2000, 500)]),
+    ({"class": "path"}, [(0, 0), (100, 100)]),
+  ])
+  omt_roads = VT.decode_mvt_roads(gzip.compress(omt_raw), z=14)
+  assert len(omt_roads) == 2
+  assert omt_roads[0].kind == "road" and omt_roads[0].detail == "primary" and omt_roads[0].tunnel is True
+  assert omt_roads[0].extent == pytest.approx(2048.0)
+  assert omt_roads[1].kind == "highway" and omt_roads[1].detail == "motorway" and omt_roads[1].tunnel is False
+
+  sb_raw = _build_mvt_tile("streets", [
+    ({"kind": "residential"}, [(100, 100), (1200, 800)]),
+  ])
+  sb_roads = VT.decode_mvt_roads(sb_raw, z=14)
+  assert len(sb_roads) == 1
+  assert sb_roads[0].detail == "residential" and sb_roads[0].extent == pytest.approx(2048.0)
+
+  rm = MAP.RoadMap()
+  tx14, ty14 = VT.latlon_to_tile(37.5665, 126.9780, 14)
+  rm.put_tile(14, tx14, ty14, omt_raw, omt_roads)
+  assert len(rm.roads.places) > 0
+  # All 4 zoom-15 quadrants covered by the z14 tile must report known=True
+  for dx in (0, 1):
+    for dy in (0, 1):
+      assert rm.known((tx14 * 2 + dx + 0.5, ty14 * 2 + dy + 0.5)) is True
+
+
+def test_protocol_map_tile_roundtrip_and_video_hub():
+  import socket
+  import cluster_jetson_protocol as PROTO
+  import cluster_vector_tile as VT
+  from jetson_road_video import JetsonRoadVideoHub
+
+  tile = _build_mvt_tile("transportation", [({"class": "secondary"}, [(100, 200), (1500, 200)])])
+  tx14, ty14 = VT.latlon_to_tile(37.5665, 126.9780, 14)
+  s1, s2 = socket.socketpair()
+  try:
+    PROTO.send_frame(s1, PROTO.MSG_MAP_TILE, PROTO.pack_map_tile(14, tx14, ty14, tile))
+    kind, payload = PROTO.read_frame(s2)
+    assert kind == PROTO.MSG_MAP_TILE
+    z, rx_tx, rx_ty, rx_data = PROTO.unpack_map_tile(payload)
+    assert (z, rx_tx, rx_ty, rx_data) == (14, tx14, ty14, tile)
+  finally:
+    s1.close()
+    s2.close()
+
+  hub = JetsonRoadVideoHub()
+  hub.push_map_tile(14, tx14, ty14, tile)
+  assert (tx14 * 2, ty14 * 2) in hub.map.tiles
+  assert len(hub.map.roads.places) > 0
+  hub.close()
+
+
+def test_hud_tile_fetcher_disk_cache(tmp_path):
+  import time
+  import cluster_vector_tile as VT
+
+  sample = _build_mvt_tile("transportation", [({"class": "primary"}, [(0, 0), (1000, 1000)])])
+  calls: list[tuple[int, int, int]] = []
+
+  def fake_fetch(z: int, tx: int, ty: int) -> bytes:
+    calls.append((z, tx, ty))
+    return sample
+
+  f1 = VT.HudTileFetcher(cache_dir=tmp_path, fetch_fn=fake_fetch)
+  f1.request_around(37.5665, 126.9780, radius=1)
+  got = []
+  deadline = time.monotonic() + 3.0
+  while len(got) < 9 and time.monotonic() < deadline:
+    got.extend(f1.drain_ready(limit=9))
+    if len(got) < 9:
+      time.sleep(0.02)
+  f1.close()
+  assert len(got) == 9 and len(calls) == 9
+  assert len(list(tmp_path.glob("*.pbf"))) == 9
+
+  def fail_fetch(_z: int, _tx: int, _ty: int) -> bytes:
+    raise RuntimeError("offline")
+
+  f2 = VT.HudTileFetcher(cache_dir=tmp_path, fetch_fn=fail_fetch)
+  f2.request_around(37.5665, 126.9780, radius=1)
+  got2 = []
+  deadline = time.monotonic() + 3.0
+  while len(got2) < 9 and time.monotonic() < deadline:
+    got2.extend(f2.drain_ready(limit=9))
+    if len(got2) < 9:
+      time.sleep(0.02)
+  f2.close()
+  assert len(got2) == 9
+
+
+def test_live_source_gps_here_kalman_fallback():
+  import math
+  import cluster_live as LIVE
+
+  class _StubSM(dict):
+    def __init__(self, data, alive, mono):
+      super().__init__(data)
+      self.alive = alive
+      self.logMonoTime = mono
+
+  source = object.__new__(LIVE.OpenpilotLiveSource)
+  source.parser = types.SimpleNamespace(current_speed_kph=36.0)
+  source._nav_route_anchor_from_carrot_man = lambda: None
+  source.sm = _StubSM(
+    {
+      "gpsLocation": types.SimpleNamespace(hasFix=False, latitude=37.0, longitude=127.0, bearingDeg=0.0, speed=0.0),
+      "liveLocationKalman": types.SimpleNamespace(
+        positionGeodetic=types.SimpleNamespace(valid=True, value=[37.5665, 126.9780, 50.0]),
+        calibratedOrientationNED=types.SimpleNamespace(valid=True, value=[0.0, 0.0, math.pi / 2.0]),
+        velocityNED=types.SimpleNamespace(valid=True, value=[3.0, 4.0, 0.0]),
+      ),
+    },
+    {"gpsLocationExternal": False, "gpsLocation": True, "liveLocationKalman": True},
+    {"liveLocationKalman": 123_000_000_000},
+  )
+  here = source.latest_gps_here()
+  assert here is not None
+  t_s, lat, lon, bearing, speed = here
+  assert t_s == pytest.approx(123.0)
+  assert lat == pytest.approx(37.5665)
+  assert lon == pytest.approx(126.9780)
+  assert bearing == pytest.approx(90.0)
+  assert speed == pytest.approx(5.0)
+
+
+def test_mode5_minimap_visible_with_tiles_without_tbt(monkeypatch):
+  ARD = _load_cluster_ar_draw(monkeypatch)
+  import cluster_map as MAP
+  import cluster_vector_tile as VT
+
+  tx14, ty14 = VT.latlon_to_tile(37.5665, 126.9780, 14)
+  tile = _build_mvt_tile("transportation", [({"class": "primary"}, [(0, 0), (1500, 1500)])])
+  rm = MAP.RoadMap()
+  rm.put_tile(14, tx14, ty14, tile, VT.decode_mvt_roads(tile, z=14))
+  place = MAP.tile_place(37.5665, 126.9780)
+  rm.here(100.0, place, 37.5665, 90.0, 10.0, 200.0)
+
+  view = object.__new__(ARD.ArView)
+  view.guided = -1e9
+  view.there = -1e9
+  view.ground = rm
+  view.video = types.SimpleNamespace(map=rm, shift=None)
+  view.frame = None
+  view.shift = None
+  view.car = MAP.CarOnMap()
+  view.route = ARD.NO_ROUTE
+  view.map_shown = 0.0
+
+  state = types.SimpleNamespace(route_guidance=None, ar=None, speed_kph=36.0, gear_text="D")
+  view._map(state, True, 200.1, 0.2)
+  assert view.map_shown > 0.0
+

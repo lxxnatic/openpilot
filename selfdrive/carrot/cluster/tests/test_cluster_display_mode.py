@@ -1,6 +1,6 @@
 """ClusterHudDisplayMode: what the external HUD shows. 0 off, 1 ambient, 2 ambient + events, 3 custom cluster,
 4 AR camera HUD (Jetson; Mode 3 fallback on comma), 5 AR camera + navi HUD (Jetson; Mode 3 fallback on comma),
-6 reserved (acts as 2)."""
+6 pure vision camera HUD without AR road overlays (Jetson; Mode 3 fallback on comma)."""
 import importlib
 import json
 import sys
@@ -16,34 +16,36 @@ if str(BUNDLE) not in sys.path:
   sys.path.insert(0, str(BUNDLE))
 
 from cluster_config import (CLUSTER_DISPLAY_MODE_AR, CLUSTER_DISPLAY_MODE_AR_NAVI, CLUSTER_DISPLAY_MODE_PARAM,
-                            cluster_display_ar_mode, cluster_display_ar_navi_mode, cluster_display_custom_layout,
-                            cluster_display_shows_events, normalize_cluster_display_mode)
+                            CLUSTER_DISPLAY_MODE_VISION, cluster_display_ar_mode, cluster_display_ar_navi_mode,
+                            cluster_display_ar_overlays, cluster_display_custom_layout, cluster_display_shows_events,
+                            normalize_cluster_display_mode)
 
 
 def test_mode_values():
   assert [normalize_cluster_display_mode(v) for v in (0, 1, 2, 3, 4, 5, 6)] == [0, 1, 2, 3, 4, 5, 6]
-  assert [normalize_cluster_display_mode(v) for v in ("0", b"2", " 5 ")] == [0, 2, 5]
+  assert [normalize_cluster_display_mode(v) for v in ("0", b"2", " 5 ", "6")] == [0, 2, 5, 6]
   for bad in (None, -1, 7, 99, "x", b"", True, 2.5j):
     assert normalize_cluster_display_mode(bad) == 1          # unreadable or out of range: the default, 1
 
 
-def test_events_show_in_modes_2_and_6():
+def test_events_show_only_in_mode_2():
   assert not cluster_display_shows_events(0)
   assert not cluster_display_shows_events(1)
   assert cluster_display_shows_events(2)
   assert not cluster_display_shows_events(3), "the custom cluster screen shows no comma event in the middle"
   assert not cluster_display_shows_events(4), "Mode 4 AR camera uses layout 3 without ambient event banner"
   assert not cluster_display_shows_events(5), "Mode 5 AR camera + navi uses layout 3 without ambient event banner"
-  assert cluster_display_shows_events(6)
+  assert not cluster_display_shows_events(6), "Mode 6 pure vision camera uses layout 3 without ambient event banner"
   assert not cluster_display_shows_events(99)                 # an out-of-range value is the default, 1
 
 
-def test_modes_3_4_5_use_the_custom_cluster_layout_and_4_5_enable_ar():
-  assert [m for m in range(-1, 8) if cluster_display_custom_layout(m)] == [3, 4, 5]
-  assert cluster_display_custom_layout("3") and cluster_display_custom_layout("4") and cluster_display_custom_layout("5")
+def test_modes_3_to_6_use_custom_layout_and_4_to_6_enable_camera():
+  assert [m for m in range(-1, 8) if cluster_display_custom_layout(m)] == [3, 4, 5, 6]
+  assert all(cluster_display_custom_layout(str(m)) for m in (3, 4, 5, 6))
   assert not cluster_display_custom_layout(None)
-  assert (CLUSTER_DISPLAY_MODE_AR, CLUSTER_DISPLAY_MODE_AR_NAVI) == (4, 5)
-  assert [m for m in range(-1, 8) if cluster_display_ar_mode(m)] == [4, 5]
+  assert (CLUSTER_DISPLAY_MODE_AR, CLUSTER_DISPLAY_MODE_AR_NAVI, CLUSTER_DISPLAY_MODE_VISION) == (4, 5, 6)
+  assert [m for m in range(-1, 8) if cluster_display_ar_mode(m)] == [4, 5, 6]
+  assert [m for m in range(-1, 8) if cluster_display_ar_overlays(m)] == [4, 5]
   assert [m for m in range(-1, 8) if cluster_display_ar_navi_mode(m)] == [5]
 
 
@@ -76,6 +78,7 @@ def test_mode_0_keeps_the_hud_output_off_even_onroad(autorun):
   assert autorun._hud_output_allowed(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 2}))
   assert autorun._hud_output_allowed(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 4}))
   assert autorun._hud_output_allowed(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 5}))
+  assert autorun._hud_output_allowed(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 6}))
   assert not autorun._hud_output_allowed(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 0}))
   assert not autorun._hud_output_allowed(FakeParams({"IsOnroad": False, "ClusterHudDebug": 1, CLUSTER_DISPLAY_MODE_PARAM: 0}))
   assert autorun._hud_output_off_reason(FakeParams({**on, CLUSTER_DISPLAY_MODE_PARAM: 0})) == "ClusterHudDisplayMode=0"

@@ -1,4 +1,4 @@
-"""Jetson-side HEVC road video decoder and minimap feeder for ClusterHudDisplayMode 4 & 5.
+"""Jetson-side HEVC road video decoder and minimap feeder for ClusterHudDisplayMode 4, 5 & 6.
 
 Implements the exact interface expected by cluster_ar_draw.ArView (latest(), map, shift, failed, close())
 without requiring pycapnp or cereal on Jetson Orin Nano.
@@ -16,9 +16,11 @@ import numpy as np
 try:
   import cluster_ar as AR
   import cluster_map as MAP
+  from cluster_vector_tile import decode_mvt_roads
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_ar as AR
   from openpilot.selfdrive.carrot.cluster import cluster_map as MAP
+  from openpilot.selfdrive.carrot.cluster.cluster_vector_tile import decode_mvt_roads
 
 _SIZE_NORMALIZE: dict[tuple[int, int], tuple[int, int]] = {
   (1344, 768): (1344, 760),
@@ -185,6 +187,15 @@ class JetsonRoadVideoHub:
     pts = np.array([MAP.tile_place(lat, lon) for lat, lon in coords], dtype=float)
     self.map.route = pts
     self.map.route_at = time.monotonic()
+
+  def push_map_tile(self, z: int, tx: int, ty: int, data: bytes) -> None:
+    if not data:
+      return
+    try:
+      roads = decode_mvt_roads(data, z=z)
+      self.map.put_tile(z, tx, ty, data, roads)
+    except Exception:
+      pass
 
   def latest(self) -> AR.Picture | None:
     with self._lock:

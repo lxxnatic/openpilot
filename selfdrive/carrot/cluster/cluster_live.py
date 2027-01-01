@@ -102,8 +102,14 @@ LIVE_SERVICES_BASE = (
     "wideRoadCameraState",
 )
 LIVE_CAN_SERVICES = ("can", "sendcan", "carParams")
-LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal")
+LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal", "liveLocationKalman")
 NAVI_TRAFFIC_LIGHT_HOLD_SECONDS = 10.0
+
+
+def _boot_time_s() -> float:
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
 
 
 class OpenpilotLiveSource:
@@ -1102,17 +1108,54 @@ class OpenpilotLiveSource:
         return replace(state, ar=ar)
 
     def latest_gps_here(self) -> tuple[float, float, float, float, float] | None:
-        """Return (t_s, lat, lon, bearing_deg, speed_mps) for Mode 5 minimap, preferring external GPS then carrotMan."""
+        """Return (t_s, lat, lon, bearing_deg, speed_mps) for Mode 5 minimap: GPS -> liveLocationKalman -> carrotMan."""
         for svc in ("gpsLocationExternal", "gpsLocation"):
             if not self._service_alive(svc):
                 continue
             gps = self._service_data(svc)
+            if safe_get(gps, "hasFix") is False:
+                continue
             lat = self._finite_attr(gps, "latitude", 0.0)
             lon = self._finite_attr(gps, "longitude", 0.0)
             if abs(lat) > 1e-6 and abs(lon) > 1e-6 and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
                 bearing = self._finite_attr(gps, "bearingDeg", 0.0) % 360.0
                 speed = max(0.0, self._finite_attr(gps, "speed", 0.0))
                 return (self._service_time(svc), lat, lon, bearing, speed)
+        if self._service_alive("liveLocationKalman"):
+            llk = self._service_data("liveLocationKalman")
+            pos = safe_get(llk, "positionGeodetic")
+            if pos is not None and safe_get(pos, "valid") is not False:
+                vals = safe_get(pos, "value")
+                lat = self._finite_index(vals, 0, 0.0)
+                lon = self._finite_index(vals, 1, 0.0)
+                if abs(lat) > 1e-6 and abs(lon) > 1e-6 and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+                    speed = max(0.0, float(getattr(self.parser, "current_speed_kph", 0.0)) / 3.6)
+                    vel = safe_get(llk, "velocityNED")
+                    vn = ve = 0.0
+                    vel_valid = vel is not None and safe_get(vel, "valid") is not False
+                    if vel_valid:
+                        vvals = safe_get(vel, "value")
+                        vn = self._finite_index(vvals, 0, 0.0)
+                        ve = self._finite_index(vvals, 1, 0.0)
+                        speed = max(0.0, math.hypot(vn, ve))
+                    bearing = 0.0
+                    ori_found = False
+                    for ori_name in ("calibratedOrientationNED", "orientationNED"):
+                        ori = safe_get(llk, ori_name)
+                        if ori is not None and safe_get(ori, "valid") is not False:
+                            ovals = safe_get(ori, "value")
+                            try:
+                                if ovals is not None and len(ovals) >= 3:
+                                    yaw = float(ovals[2])
+                                    if math.isfinite(yaw):
+                                        bearing = math.degrees(yaw) % 360.0
+                                        ori_found = True
+                                        break
+                            except Exception:
+                                pass
+                    if not ori_found and vel_valid and math.hypot(vn, ve) > 0.5:
+                        bearing = math.degrees(math.atan2(ve, vn)) % 360.0
+                    return (self._service_time("liveLocationKalman"), lat, lon, bearing, speed)
         anchor = self._nav_route_anchor_from_carrot_man()
         if anchor is not None:
             lat, lon, bearing = anchor
@@ -1220,7 +1263,7 @@ class OpenpilotLiveSource:
             mono_time = self.sm.logMonoTime.get(service, 0)
         except AttributeError:
             mono_time = 0
-        return float(mono_time) / 1_000_000_000.0 if mono_time else time.monotonic()
+        return float(mono_time) / 1_000_000_000.0 if mono_time else _boot_time_s()
 
     def _service_alive(self, service: str) -> bool:
         try:

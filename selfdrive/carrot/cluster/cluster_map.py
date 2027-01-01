@@ -121,6 +121,11 @@ class RoadMap:
   def tile(self, place, packed: bytes, roads) -> None:
     self.put(place, packed, tile_roads(place, roads))
 
+  def put_tile(self, z: int, tx: int, ty: int, packed: bytes, roads) -> None:
+    shift = max(0, 15 - int(z))
+    place = (int(tx) << shift, int(ty) << shift)
+    self.put(place, packed, tile_roads(place, roads))
+
   def put(self, place, packed: bytes, roads: Roads) -> None:
     self.tiles[place] = packed, roads
     while len(self.tiles) > MAX_TILES:       # every new one is next to the car (tools/jetlink/hud_map.py)
@@ -128,7 +133,8 @@ class RoadMap:
     self.roads = Roads.join([part for _, part in self.tiles.values()])
 
   def known(self, place) -> bool:
-    return (int(place[0]), int(place[1])) in self.tiles or len(self.route) >= 2
+    tx, ty = int(place[0]), int(place[1])
+    return (tx, ty) in self.tiles or (tx & ~1, ty & ~1) in self.tiles or len(self.route) >= 2
 
 
 def tile_place(latitude: float, longitude: float) -> tuple[float, float]:

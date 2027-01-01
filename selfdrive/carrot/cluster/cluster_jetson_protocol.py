@@ -28,6 +28,7 @@ MSG_ROAD_HEVC = 3       # Comma -> Jetson: raw HEVC Annex-B frame from roadEncod
 MSG_MAP_HERE = 4        # Comma -> Jetson: !5d (t_s, lat, lon, bearing_deg, speed_mps)
 MSG_MAP_WAY = 5         # Comma -> Jetson: !I count + 2*N float64 (lat, lon) navRoute points
 MSG_CLIENT_STATUS = 6   # Jetson -> Comma: !BB (status: 0=off, 1=panel_ready, 2=panel_ar_ready; reserved=0)
+MSG_MAP_TILE = 7        # Comma -> Jetson: !BII (z, tx, ty) + raw/gzipped MVT .pbf bytes
 
 CLIENT_STATUS_OFF = 0
 CLIENT_STATUS_PANEL = 1
@@ -38,6 +39,7 @@ _HEVC_HDR = struct.Struct("!QdIIBB")
 _HERE_STRUCT = struct.Struct("!5d")
 _WAY_COUNT = struct.Struct("!I")
 _STATUS_STRUCT = struct.Struct("!BB")
+_TILE_HDR = struct.Struct("!BII")
 
 _DEFAULT_LANES = (
   LaneMarking(-0.5, BLUE, "solid", width=7),
@@ -363,3 +365,14 @@ def unpack_client_status(payload: bytes) -> int:
     raise ValueError("invalid client_status payload")
   status, _reserved = _STATUS_STRUCT.unpack(payload)
   return int(status)
+
+
+def pack_map_tile(z: int, tx: int, ty: int, data: bytes) -> bytes:
+  return _TILE_HDR.pack(int(z) & 0xFF, int(tx) & 0xFFFFFFFF, int(ty) & 0xFFFFFFFF) + bytes(data)
+
+
+def unpack_map_tile(payload: bytes) -> tuple[int, int, int, bytes]:
+  if len(payload) < _TILE_HDR.size:
+    raise ValueError("truncated map_tile payload")
+  z, tx, ty = _TILE_HDR.unpack_from(payload, 0)
+  return int(z), int(tx), int(ty), payload[_TILE_HDR.size:]

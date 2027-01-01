@@ -2,7 +2,7 @@
 """LXXNATIC Jetson Orin Nano External Cluster HUD Host.
 
 Connects to comma's lightweight jetson_cluster TCP bridge (192.168.60.1:7720 over JetLink V3 composite USB-NCM),
-renders ClusterHudDisplayMode 1..5 (including Mode 4 AR camera HUD and Mode 5 AR + Navi HUD + Option B park screen)
+renders ClusterHudDisplayMode 1..6 (Mode 4 AR camera, Mode 5 AR + Navi HUD, Mode 6 pure vision camera + Option B park screen)
 using the exact selfdrive/carrot/cluster renderer on Jetson's GPU, and drives a TURZX 9.2"/12.3" USB monitor plugged
 into the Jetson — keeping comma's CPU/GPU completely free of cluster rendering and video re-encoding.
 """
@@ -68,6 +68,7 @@ from cluster_jetson_protocol import (
   DEFAULT_JETSON_HUD_PORT,
   MSG_CLIENT_STATUS,
   MSG_MAP_HERE,
+  MSG_MAP_TILE,
   MSG_MAP_WAY,
   MSG_MEDIA_ART,
   MSG_ROAD_HEVC,
@@ -77,6 +78,7 @@ from cluster_jetson_protocol import (
   send_frame,
   snapshot_from_payload,
   unpack_map_here,
+  unpack_map_tile,
   unpack_map_way,
   unpack_media_art,
   unpack_road_hevc,
@@ -218,6 +220,8 @@ class CommaBridgeClient:
             self.video_hub.push_map_here(*unpack_map_here(payload))
           elif kind == MSG_MAP_WAY:
             self.video_hub.push_map_way(unpack_map_way(payload))
+          elif kind == MSG_MAP_TILE:
+            self.video_hub.push_map_tile(*unpack_map_tile(payload))
       except OSError as exc:
         if not self._stop:
           print(f"[jetson_cluster_host] waiting for comma {self.host}:{self.port} ({exc})", flush=True)

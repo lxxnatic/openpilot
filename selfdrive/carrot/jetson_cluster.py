@@ -4,7 +4,7 @@
 Design goals:
 - Zero pyray/OpenGL/video-encoding overhead on comma (all rendering & TURZX USB output run on Jetson).
 - Zero CPU when Jetson is not connected (blocked in select() without opening SubMaster or roadEncodeData).
-- roadEncodeData HEVC forwarding activates ONLY when Jetson reports AR-ready AND ClusterHudDisplayMode in (4, 5)
+- roadEncodeData HEVC forwarding activates ONLY when Jetson reports AR-ready AND ClusterHudDisplayMode in (4, 5, 6)
   AND (IsOnroad or ClusterHudDebug >= 1).
 - Runs over JetLink V3 composite USB-NCM link (comma 192.168.60.1:7720 <-> Jetson 192.168.60.x), or private LAN.
 """
@@ -32,7 +32,6 @@ for _p in (OPENPILOT_ROOT, CLUSTER_DIR):
 
 from openpilot.common.params import Params
 from cluster_config import (
-  CLUSTER_DISPLAY_MODE_AR,
   CLUSTER_DISPLAY_MODE_AR_NAVI,
   CLUSTER_DISPLAY_MODE_PARAM,
   CLUSTER_ENCODER_PARAM,
@@ -41,6 +40,7 @@ from cluster_config import (
   CLUSTER_LIVE_FPS_PARAM,
   CLUSTER_SCREEN_MODE_PARAM,
   CLUSTER_THEME_PARAM,
+  cluster_display_ar_mode,
   cluster_theme_brightness_percent,
   current_cluster_theme,
   normalize_cluster_display_mode,
@@ -57,11 +57,13 @@ from cluster_jetson_protocol import (
   MAX_FRAME_PAYLOAD_BYTES,
   MSG_CLIENT_STATUS,
   MSG_MAP_HERE,
+  MSG_MAP_TILE,
   MSG_MAP_WAY,
   MSG_MEDIA_ART,
   MSG_ROAD_HEVC,
   MSG_SNAPSHOT,
   pack_map_here,
+  pack_map_tile,
   pack_map_way,
   pack_media_art,
   pack_road_hevc,
@@ -69,6 +71,7 @@ from cluster_jetson_protocol import (
   snapshot_to_payload,
   unpack_client_status,
 )
+from cluster_vector_tile import HudTileFetcher
 
 ACTIVE_MARKER = Path("/dev/shm/lxxnatic-jetson-hud.active")
 V4L2_BUF_FLAG_KEYFRAME = 0x8
@@ -218,6 +221,8 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
   last_here_t = 0.0
   last_way_coords: tuple[tuple[float, float], ...] = ()
   last_way_t = 0.0
+  tile_fetcher: HudTileFetcher | None = None
+  sent_tiles: set[tuple[int, int, int]] = set()
 
   def send_blocking(kind: int, payload: bytes) -> None:
     conn.setblocking(True)
@@ -244,7 +249,7 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
 
       display_mode = int(meta["display_mode"])
       output_allowed = display_mode != 0 and (bool(meta["is_onroad"]) or int(meta["hud_debug"]) >= 1)
-      ar_active = display_mode in (CLUSTER_DISPLAY_MODE_AR, CLUSTER_DISPLAY_MODE_AR_NAVI)
+      ar_active = cluster_display_ar_mode(display_mode)
       want_video = output_allowed and ar_active and status_reader.status == CLIENT_STATUS_AR_READY
 
       # 1. Manage roadEncodeData subscription strictly on-demand
@@ -287,7 +292,7 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
           )
           send_blocking(MSG_ROAD_HEVC, pkt)
 
-      # 3. Stream telemetry snapshot (20 Hz in AR modes for tight overlay sync, 10 Hz otherwise)
+      # 3. Stream telemetry snapshot (20 Hz in AR/vision modes for tight overlay sync, 10 Hz otherwise)
       snapshot_period = 0.05 if ar_active else 0.10
       if now - last_snapshot_t >= snapshot_period:
         state = source.update()
@@ -320,13 +325,30 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
         send_blocking(MSG_SNAPSHOT, snapshot_to_payload(state, frame_meta))
         last_snapshot_t = now
 
-        # 4. Mode 5 minimap: forward GPS Here & navRoute Way only while in Mode 5
+        # 4. Mode 5 minimap: forward GPS Here, vector road tiles & navRoute Way only while in Mode 5
         if display_mode == CLUSTER_DISPLAY_MODE_AR_NAVI and status_reader.status != CLIENT_STATUS_OFF:
           here = source.latest_gps_here()
-          if here is not None and (here != last_here or now - last_here_t >= 0.5):
-            send_blocking(MSG_MAP_HERE, pack_map_here(*here))
-            last_here = here
-            last_here_t = now
+          if here is not None:
+            if here != last_here:
+              send_blocking(MSG_MAP_HERE, pack_map_here(*here))
+              last_here = here
+              last_here_t = now
+            elif now - last_here_t >= 0.5:
+              if float(state.speed_kph or 0.0) < 1.8:
+                send_blocking(MSG_MAP_HERE, pack_map_here(_boot_time_s(), here[1], here[2], here[3], 0.0))
+              else:
+                send_blocking(MSG_MAP_HERE, pack_map_here(*here))
+              last_here_t = now
+            if tile_fetcher is None:
+              tile_fetcher = HudTileFetcher()
+            tile_fetcher.request_around(here[1], here[2])
+          if tile_fetcher is not None:
+            for z, tx, ty, tile_bytes in tile_fetcher.drain_ready(limit=4):
+              tile_key = (z, tx, ty)
+              if tile_key in sent_tiles:
+                continue
+              send_blocking(MSG_MAP_TILE, pack_map_tile(z, tx, ty, tile_bytes))
+              sent_tiles.add(tile_key)
           route = source.latest_nav_route_coords()
           if route and (route != last_way_coords or now - last_way_t >= MAP_WAY_RESEND_S):
             send_blocking(MSG_MAP_WAY, pack_map_way(_downsample_route(route, MAX_MAP_WAY_POINTS)))
@@ -343,6 +365,8 @@ def _serve_client(conn: socket.socket, peer: tuple[str, int], params: Params, st
     print(f"[jetson_cluster] Jetson HUD disconnected: {exc}", flush=True)
   finally:
     close_road_sock()
+    if tile_fetcher is not None:
+      tile_fetcher.close()
     source.close()
     _set_marker(False)
     try:

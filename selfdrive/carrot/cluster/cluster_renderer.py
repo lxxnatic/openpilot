@@ -20,6 +20,7 @@ from cluster_config import (
     CLUSTER_DISPLAY_MODE_DEFAULT,
     cluster_display_ar_mode,
     cluster_display_ar_navi_mode,
+    cluster_display_ar_overlays,
     cluster_display_custom_layout,
     cluster_display_shows_events,
     normalize_cluster_display_mode,
@@ -705,6 +706,7 @@ class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
         self.set_ar_mode(
             cluster_display_ar_mode(self.display_mode),
             navi=cluster_display_ar_navi_mode(self.display_mode),
+            overlays=cluster_display_ar_overlays(self.display_mode),
         )
         self.is_metric = True
         self._ambient_dark: bool | None = None
@@ -799,12 +801,14 @@ class ClusterUiRenderer(ArDrawMixin, Layout3DrawMixin):
         self._theme = current_cluster_theme(self.theme_mode, ambient_dark=self._ambient_dark)
 
     def set_display_mode(self, display_mode: int) -> None:
-        """ClusterHudDisplayMode: 1 ambient, 2 & 6 ambient + events, 3 custom cluster, 4 AR camera + custom cluster,
-        5 AR camera + navi TBT/minimap (Modes 4-5 render camera AR on Jetson and fall back to Mode 3 on comma)."""
+        """ClusterHudDisplayMode: 1 ambient, 2 ambient + events, 3 custom cluster, 4 AR camera + custom cluster,
+        5 AR camera + navi TBT/minimap, 6 pure vision camera + custom cluster (Modes 4-6 render camera on Jetson and
+        fall back to Mode 3 on comma)."""
         self.display_mode = normalize_cluster_display_mode(display_mode)
         self.set_ar_mode(
             cluster_display_ar_mode(self.display_mode),
             navi=cluster_display_ar_navi_mode(self.display_mode),
+            overlays=cluster_display_ar_overlays(self.display_mode),
         )
 
     def set_screen_mode(self, screen_mode: int) -> None:

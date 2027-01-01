@@ -712,13 +712,16 @@ class ArView:
     return True
 
   def _map(self, state, wanted: bool, clock: float, dt: float) -> None:
-    """Mode 5 only: shown while navigation guides and a map/route position is known."""
+    """Mode 5 only: shown whenever a GPS position and road tile (or route) are known."""
     if L3.guidance_visible(getattr(state, "route_guidance", None)):
       self.guided = clock
     self.ground = roads = getattr(self.video, "map", None) or self.ground
     shift = getattr(self.video, "shift", None)
-    if shift is None and self.shift is None and self.frame is not None:
-      shift = self.frame.taken - self.frame.t
+    if shift is None and self.shift is None:
+      if self.frame is not None:
+        shift = self.frame.taken - self.frame.t
+      elif roads is not None and roads.at is not None:
+        shift = roads.at.arrived - roads.at.t
     self.shift = self.shift if shift is None else shift
     if roads is not None and self.shift is not None:
       speed, yaw = self._goes(state)
@@ -726,7 +729,7 @@ class ArView:
       if (self.car.update(roads.at, clock - self.shift, clock, speed, yaw, self.route)
           and roads.known(self.car.place)):
         self.there = clock
-    shown = wanted and clock - self.guided < GUIDED_S and clock - self.there < THERE_S
+    shown = wanted and clock - self.there < THERE_S
     self.map_shown = min(1.0, self.map_shown + dt / FADE_S) if shown else max(0.0, self.map_shown - dt / FADE_S)
 
   @staticmethod
@@ -756,16 +759,18 @@ class ArView:
 
 
 class ArDrawMixin:
-  ar_mode = False          # ClusterHudDisplayMode 4 & 5
+  ar_mode = False          # ClusterHudDisplayMode 4, 5 & 6
   ar_navi_mode = False     # ClusterHudDisplayMode 5 only (top TBT + arrival + right minimap)
+  ar_overlays = True       # ClusterHudDisplayMode 4 & 5; False in Mode 6 (pure vision)
 
   @property
   def ar_possible(self) -> bool:
     return self.ar_mode and AR.open_video is not None
 
-  def set_ar_mode(self, on: bool, *, navi: bool = False) -> None:
+  def set_ar_mode(self, on: bool, *, navi: bool = False, overlays: bool = True) -> None:
     self.ar_mode = bool(on)
     self.ar_navi_mode = bool(on and navi)
+    self.ar_overlays = bool(on and overlays)
 
   def _ar_begin(self, state) -> None:
     ar = self.__dict__.get("_ar")
@@ -786,8 +791,12 @@ class ArDrawMixin:
     return ar.amount if ar is not None else 0.0
 
   def _ar_curtain(self, collision: bool) -> bool:
-    """Whether the light along the top is drawn: over the picture only for a car we would hit, when the road cannot show it."""
-    return self._ar_amount() < 0.5 or (collision and self.__dict__["_ar"].on_road < 0.5)
+    """Always draw the top lane-change effect (shooting star / ambient curtain), including over AR camera.
+    For blind-spot collision warning, draw the top red bar when not in AR, in pure-vision Mode 6 (no road mesh),
+    or when the AR road overlay is unavailable."""
+    if not collision:
+      return True
+    return self._ar_amount() < 0.5 or not self.ar_overlays or self.__dict__["_ar"].on_road < 0.5
 
   def _ar_leave(self, driving: float) -> None:
     ar = self.__dict__.get("_ar")
@@ -803,7 +812,7 @@ class ArDrawMixin:
     lens = View(ar.rpy, AR.FOCAL[frame.size], *frame.size, frame.lift)
     ar.picture.show(frame, lens, amount)
     close, crash, driver = ease["close"], ease["crash"], ease["driver"]
-    if road is not None and (seen := ease["road"]) > 0.0:
+    if self.ar_overlays and road is not None and (seen := ease["road"]) > 0.0:
       canvas.at(amount * seen)
       base = mix(ICE, GREEN, ease["engaged"])
       stop, hot = road.stop_alpha, max(close, crash)
@@ -841,7 +850,8 @@ class ArDrawMixin:
             turn_arrows(canvas, lens, road, ar.turn[0], "right" in icon, now * 0.83 % 1.0, near_a * nav_a * (1.0 - crash))
     canvas.at(amount)
     canvas.add(shade(L3.BG))
-    if (lost := 1.0 - ar.on_road) > 0.0:
+    road_visible = ar.on_road if self.ar_overlays else 0.0
+    if (lost := 1.0 - road_visible) > 0.0:
       canvas.draw()
       self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
     self._ar_map()
@@ -940,12 +950,13 @@ class ArDrawMixin:
       y = np.linspace(0.0, 1.0, 5)
       paint = rgba(mix(ORANGE, RED, crash), np.stack([warn * (0.38 + 0.2 * pulse) * y ** 1.3] * 2, axis=1))
       canvas.grid(np.stack(np.meshgrid([0.0, W], H - 100.0 + 100.0 * y), axis=2), paint)
-    for q, name in ((-1.0, "left"), (1.0, "right")):
-      if (alpha := ease[name] * ease["road"]) > 0.0:
-        x, y = np.linspace(230.0, 960.0, 16), np.linspace(0.0, 1.0, 8)
-        across = 0.6 * smoothstep((x - 230.0) / 260.0) * (1.0 - 0.45 * smoothstep((x - 420.0) / 540.0))
-        paint = rgba(mix(ORANGE, RED, ease[f"{name}_danger"]), alpha * across[None, :] * (y ** 1.4)[:, None])
-        canvas.grid(np.stack(np.meshgrid(W * 0.5 + q * x, H - 92.0 + 92.0 * y), axis=2), paint)
+    if self.ar_overlays:
+      for q, name in ((-1.0, "left"), (1.0, "right")):
+        if (alpha := ease[name] * ease["road"]) > 0.0:
+          x, y = np.linspace(230.0, 960.0, 16), np.linspace(0.0, 1.0, 8)
+          across = 0.6 * smoothstep((x - 230.0) / 260.0) * (1.0 - 0.45 * smoothstep((x - 420.0) / 540.0))
+          paint = rgba(mix(ORANGE, RED, ease[f"{name}_danger"]), alpha * across[None, :] * (y ** 1.4)[:, None])
+          canvas.grid(np.stack(np.meshgrid(W * 0.5 + q * x, H - 92.0 + 92.0 * y), axis=2), paint)
     canvas.draw()
     nav_a = float(getattr(view, "nav", 0.0)) if getattr(view, "tbt_mode", 1) == 1 else 0.0
     for cx, y, metres, size, color, alpha in getattr(ar, "marks", ()):
