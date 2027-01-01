@@ -1024,3 +1024,42 @@ def test_mode5_minimap_visible_with_tiles_without_tbt(monkeypatch):
   view._map(state, True, 200.1, 0.2)
   assert view.map_shown > 0.0
 
+
+def test_live_source_services_exist_in_cereal_service_list():
+  import importlib.util
+  import cluster_live as LIVE
+
+  spec = importlib.util.spec_from_file_location("_cereal_services_check", ROOT / "cereal" / "services.py")
+  mod = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(mod)
+
+  all_services = LIVE.LIVE_SERVICES_BASE + LIVE.LIVE_CAN_SERVICES + LIVE.LIVE_AR_SERVICES
+  missing = [svc for svc in all_services if svc not in mod.SERVICE_LIST]
+  assert missing == [], f"cluster_live subscribes to unknown cereal services: {missing}"
+
+
+def test_live_source_gps_here_legacy_flags_compat():
+  import cluster_live as LIVE
+
+  class _StubSM(dict):
+    def __init__(self, data, alive, mono):
+      super().__init__(data)
+      self.alive = alive
+      self.logMonoTime = mono
+
+  source = object.__new__(LIVE.OpenpilotLiveSource)
+  source.parser = types.SimpleNamespace(current_speed_kph=0.0)
+  source._nav_route_anchor_from_carrot_man = lambda: None
+  source.sm = _StubSM(
+    {
+      "gpsLocation": types.SimpleNamespace(
+        hasFix=False, flags=1, latitude=37.5665, longitude=126.9780, bearingDeg=180.0, speed=12.0,
+      ),
+    },
+    {"gpsLocationExternal": False, "gpsLocation": True},
+    {"gpsLocation": 50_000_000_000},
+  )
+  here = source.latest_gps_here()
+  assert here == pytest.approx((50.0, 37.5665, 126.9780, 180.0, 12.0))
+
+

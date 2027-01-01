@@ -102,7 +102,7 @@ LIVE_SERVICES_BASE = (
     "wideRoadCameraState",
 )
 LIVE_CAN_SERVICES = ("can", "sendcan", "carParams")
-LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal", "liveLocationKalman")
+LIVE_AR_SERVICES = ("liveCalibration", "gpsLocation", "gpsLocationExternal")
 NAVI_TRAFFIC_LIGHT_HOLD_SECONDS = 10.0
 
 
@@ -132,6 +132,12 @@ class OpenpilotLiveSource:
         self.include_ar = bool(include_ar)
         extra_services = (LIVE_CAN_SERVICES if include_can else ()) + (LIVE_AR_SERVICES if self.include_ar else ())
         self.services = list(LIVE_SERVICES_BASE + extra_services)
+        try:
+            from cereal.services import SERVICE_LIST
+
+            self.services = [s for s in self.services if s in SERVICE_LIST]
+        except Exception:
+            pass
         self.sm = messaging.SubMaster(self.services)
         self.parser = RouteLogParser()
         self.timeout_ms = max(0, int(timeout_ms))
@@ -1113,7 +1119,7 @@ class OpenpilotLiveSource:
             if not self._service_alive(svc):
                 continue
             gps = self._service_data(svc)
-            if safe_get(gps, "hasFix") is False:
+            if safe_get(gps, "hasFix") is False and safe_get(gps, "flags") != 1:
                 continue
             lat = self._finite_attr(gps, "latitude", 0.0)
             lon = self._finite_attr(gps, "longitude", 0.0)
@@ -1121,7 +1127,8 @@ class OpenpilotLiveSource:
                 bearing = self._finite_attr(gps, "bearingDeg", 0.0) % 360.0
                 speed = max(0.0, self._finite_attr(gps, "speed", 0.0))
                 return (self._service_time(svc), lat, lon, bearing, speed)
-        if self._service_alive("liveLocationKalman"):
+        alive_map = getattr(self.sm, "alive", {})
+        if "liveLocationKalman" in alive_map and self._service_alive("liveLocationKalman"):
             llk = self._service_data("liveLocationKalman")
             pos = safe_get(llk, "positionGeodetic")
             if pos is not None and safe_get(pos, "valid") is not False:
