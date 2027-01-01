@@ -142,6 +142,7 @@ class Layout3DrawMixin(ParkDrawMixin):
 
   # Overridden by ArDrawMixin in ClusterUiRenderer (no-op fallbacks keep Layout3DrawMixin standalone-safe).
   ar_navi_mode = False
+  ar_overlays = False
 
   def _ar_begin(self, state: ClusterUiState) -> None:
     return None
@@ -312,7 +313,9 @@ class Layout3DrawMixin(ParkDrawMixin):
         if camera > 0.0:
           self._draw_ambient_step("l3.ar", lambda: self._ar_scene(state, view, camera))
         self._draw_ambient_step("l3.engage", lambda: self._l3_engage(state, view))
-        if camera < 1.0:
+        if not self.ar_overlays:
+          self._draw_ambient_step("l3.bsd", lambda: self._l3_bsd(state, view))
+        elif camera < 1.0:
           bsd_view = view if camera <= 0.0 else L3.Layout3View(
             view.t, view.lane_side, view.lane_phase, view.collision, view.pulse,
             view.bsd_left * (1.0 - camera), view.bsd_right * (1.0 - camera),
@@ -349,7 +352,7 @@ class Layout3DrawMixin(ParkDrawMixin):
 
   def _l3_engage(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     camera = self._ar_amount()
-    if camera > 0.0:
+    if camera > 0.0 and self.ar_overlays:
       self._ar_engage(state, view, camera)
       return
     self._l3_engage_light(view)

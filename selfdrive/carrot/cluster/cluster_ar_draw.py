@@ -761,7 +761,7 @@ class ArView:
 class ArDrawMixin:
   ar_mode = False          # ClusterHudDisplayMode 4, 5 & 6
   ar_navi_mode = False     # ClusterHudDisplayMode 5 only (top TBT + arrival + right minimap)
-  ar_overlays = True       # ClusterHudDisplayMode 4 & 5; False in Mode 6 (pure vision)
+  ar_overlays = False      # ClusterHudDisplayMode 4 & 5; False in Mode 6 (pure vision)
 
   @property
   def ar_possible(self) -> bool:
@@ -850,16 +850,16 @@ class ArDrawMixin:
             turn_arrows(canvas, lens, road, ar.turn[0], "right" in icon, now * 0.83 % 1.0, near_a * nav_a * (1.0 - crash))
     canvas.at(amount)
     canvas.add(shade(L3.BG))
-    road_visible = ar.on_road if self.ar_overlays else 0.0
-    if (lost := 1.0 - road_visible) > 0.0:
-      canvas.draw()
-      self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
-    self._ar_map()
-    canvas.at(amount)
-    if crash > 0.0:
-      side_light(canvas, RED, crash * (0.62 + 0.26 * pulse))
-    if driver > 0.0:
-      side_light(canvas, ORANGE, driver * (0.44 + 0.20 * pulse))
+    if self.ar_overlays:
+      if (lost := 1.0 - ar.on_road) > 0.0:
+        canvas.draw()
+        self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
+      self._ar_map()
+      canvas.at(amount)
+      if crash > 0.0:
+        side_light(canvas, RED, crash * (0.62 + 0.26 * pulse))
+      if driver > 0.0:
+        side_light(canvas, ORANGE, driver * (0.44 + 0.20 * pulse))
     canvas.draw()
 
   def _ar_map_amount(self) -> float:

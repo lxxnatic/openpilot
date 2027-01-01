@@ -859,10 +859,61 @@ def test_mode6_pure_vision_skips_road_overlays(monkeypatch):
   mixin._ar_scene(types.SimpleNamespace(), view, 1.0)
 
   assert "picture:1.0" in calls
-  assert "bsd:1.0" in calls
   assert ar.marks == []
-  for forbidden in ("lane_lines", "path_band", "stop_line", "lead_mark", "blind_side", "turn_arrows"):
+  for forbidden in ("lane_lines", "path_band", "stop_line", "lead_mark", "blind_side", "turn_arrows", "bsd:1.0"):
     assert forbidden not in calls
+
+
+def test_mode6_layout3_draws_classic_bsd_and_engage_like_mode3(monkeypatch):
+  ARD = _load_cluster_ar_draw(monkeypatch)
+  rl = sys.modules["pyray"]
+  monkeypatch.setattr(rl, "clear_background", lambda *_a, **_k: None, raising=False)
+  monkeypatch.setattr(rl, "rl_push_matrix", lambda: None, raising=False)
+  monkeypatch.setattr(rl, "rl_scalef", lambda *_a, **_k: None, raising=False)
+  monkeypatch.setattr(rl, "rl_pop_matrix", lambda: None, raising=False)
+  monkeypatch.setattr(rl, "rl_color4ub", lambda *_a, **_k: None, raising=False)
+  monkeypatch.setattr(rl, "rl_vertex2f", lambda *_a, **_k: None, raising=False)
+
+  import cluster_layout3 as L3
+  import cluster_layout3_draw as L3D
+
+  class _Combined(ARD.ArDrawMixin, L3D.Layout3DrawMixin):
+    pass
+
+  events: list[str] = []
+  view = L3.Layout3View(
+    t=1.0, lane_side=None, lane_phase=0.0, collision=False, pulse=0.0,
+    bsd_left=0.8, bsd_right=0.5, engage=1.0, sign=None, sign_alpha=0.0,
+  )
+
+  r = _Combined()
+  r.width, r.height = 1920, 480
+  r.set_ar_mode(True, navi=False, overlays=False)
+  r._l3_anim = types.SimpleNamespace(update=lambda *_a, **_k: view)
+  r._l3_parking = types.SimpleNamespace(update=lambda *_a, **_k: None)
+  r._l3_now = lambda: 1.0
+  r._ar_begin = lambda _s: None
+  r._ar_amount = lambda: 1.0
+  r._draw_ambient_step = lambda name, fn: (events.append(f"step:{name}"), fn())
+  r._ar_scene = lambda _s, _v, amt: events.append(f"ar_scene:{amt:.1f}")
+  r._l3_engage_light = lambda _v: events.append("l3_engage_light")
+  r._ar_engage = lambda *_a: events.append("ar_engage")
+  r._l3_bsd = lambda _s, v: events.append(f"bsd:{v.bsd_left:.1f},{v.bsd_right:.1f}")
+  r._l3_left = lambda *_a: None
+  r._l3_sign = lambda *_a: None
+  r._l3_clock = lambda *_a: None
+  r._l3_music = lambda *_a: None
+  r._l3_turn = lambda *_a: None
+  r._l3_route = lambda *_a: None
+  r._l3_curtain = lambda *_a: None
+
+  r._draw_layout3(types.SimpleNamespace(gear_text="D"))
+
+  assert "ar_scene:1.0" in events
+  assert "l3_engage_light" in events
+  assert "ar_engage" not in events
+  assert "bsd:0.8,0.5" in events
+  assert events.index("step:l3.ar") < events.index("step:l3.engage") < events.index("step:l3.bsd") < events.index("step:l3.curtain")
 
 
 def test_mvt_decoder_openmaptiles_and_shortbread():
