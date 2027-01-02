@@ -226,12 +226,12 @@ def test_draw_centered_zero_stroke_keeps_single_foreground_pass(lxxnatic_env):
   assert len(text_calls) == 1
 
 
-@pytest.mark.parametrize("ip_addr,branch,expect_hash", [
+@pytest.mark.parametrize("ip_addr,branch,expect_date", [
   ("192.168.15.15", "rebrand", True),
   ("192.168.155.155", "rebrand", True),
   ("255.255.255.255", "feature-long", False),
 ])
-def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_addr, branch, expect_hash):
+def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_addr, branch, expect_date):
   calls = []
   labels = []
   rl = _make_rl_stub(calls)
@@ -261,7 +261,7 @@ def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_ad
   ui = NS(
     egpu_badge=("eGPU", "active"),
     jetlink_badge=None,
-    recording_audio=False,
+    recording_audio=True,
     has_longitudinal_control=True,
     params=NS(get=lambda k: None, get_bool=lambda k: False),
     sm={"deviceState": NS(networkType=1, networkStrength=NS(raw=4))},
@@ -293,7 +293,14 @@ def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_ad
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
 
+  assert module.HERO_LOGO_SIZE == (420, 146)
+  assert module.HERO_CENTER_Y == 105
+  assert module.DIVIDER_Y == 175
+  assert module.BRANCH_FONT_SIZE == 30
+  assert module.BRANCH_PILL_H == 42
+
   home = module.MiciHomeLayout()
+  home._experimental_mode = True
   home._version_text = ("0.11.1", branch, "878cb02", "2026/12/27")
   home._ip_address = ip_addr
   home._render(None)
@@ -301,18 +308,27 @@ def test_home_layout_large_fonts_no_middot_and_footer_autofit(monkeypatch, ip_ad
   drawn_texts = [t for t, _fs, _r in labels]
   assert "·" not in drawn_texts
   assert "v0.11.1" not in drawn_texts
+  assert not any(":" in t for t in drawn_texts)
+  assert not any(c[0] == "badge" for c in calls)
+
+  drawn_textures = [c[1].name for c in calls if c[0] == "draw_texture_ex"]
+  assert drawn_textures == ["img_spinner_comma.png", "icons_mici/settings.png"]
+  assert any(c[0] == "draw_line_ex" for c in calls)
+  assert any(c[0] == "draw_circle_v" for c in calls)
+
   assert branch in drawn_texts
   assert ip_addr in drawn_texts
-  assert ("878cb02" in drawn_texts) == expect_hash
+  assert "878cb02" not in drawn_texts
+  assert ("12/27" in drawn_texts) == expect_date
 
   # Verify no horizontal overlap in footer labels
   ip_rect = next(r for t, _fs, r in labels if t == ip_addr)
   branch_rect = next(r for t, _fs, r in labels if t == branch)
   assert branch_rect.x + branch_rect.width < ip_rect.x
-  if expect_hash:
-    hash_rect = next(r for t, _fs, r in labels if t == "878cb02")
-    assert hash_rect.x > branch_rect.x + branch_rect.width
-    assert hash_rect.x + hash_rect.width < ip_rect.x
+  if expect_date:
+    date_rect = next(r for t, _fs, r in labels if t == "12/27")
+    assert date_rect.x > branch_rect.x + branch_rect.width
+    assert date_rect.x + date_rect.width < ip_rect.x
 
 
 def _rects_overlap(a, b) -> bool:

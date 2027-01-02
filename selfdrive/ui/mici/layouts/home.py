@@ -26,14 +26,14 @@ ICON_SPACING = 12
 BADGE_FONT_SIZE = 27
 BADGE_HEIGHT = 38
 
-HERO_CENTER_Y = 110
-HERO_LOGO_SIZE = (370, 129)
+HERO_CENTER_Y = 105
+HERO_LOGO_SIZE = (420, 146)
 
-DIVIDER_Y = 174
+DIVIDER_Y = 175
 FOOTER_Y = 185
 FOOTER_H = 44
-BRANCH_FONT_SIZE = 31
-BRANCH_PILL_H = 43
+BRANCH_FONT_SIZE = 30
+BRANCH_PILL_H = 42
 BRANCH_PILL_PAD_X = 11
 BRANCH_PILL_MIN_W = 64
 BRANCH_PILL_MAX_W = 190
@@ -42,6 +42,22 @@ FOOTER_HASH_MIN_FONT_SIZE = 21
 IP_FONT_SIZE = 33
 IP_MAX_W = 268
 DOT_RADIUS = 5.5
+
+# Home element visibility & footer display mode (finalized comma 4 studio spec)
+SHOW_CLOCK = False
+SHOW_EXT_BADGE = False
+SHOW_EXPERIMENTAL_ICON = False
+SHOW_MIC_ICON = False
+SHOW_NETWORK_ICON = False
+SHOW_SETTINGS_ICON = True
+SHOW_HERO_GLOW = True
+SHOW_HERO_LOGO = True
+SHOW_DIVIDER = True
+SHOW_BRANCH_PILL = True
+SHOW_FOOTER_META = True
+SHOW_ONLINE_DOT = True
+SHOW_IP = True
+FOOTER_META_MODE = "date"  # "date" | "hash" | "date_hash"
 
 # OLED dark moonlit theme colors (Option A)
 COLOR_CLOCK = rl.Color(244, 247, 252, 255)
@@ -263,12 +279,14 @@ class MiciHomeLayout(Widget):
     cx = rect.x + rect.width / 2.0
     hero_cy = rect.y + HERO_CENTER_Y
 
-    self._draw_glow(cx, hero_cy, 420.0, 152.0, COLOR_GLOW_OUTER)
-    self._draw_glow(cx - 102.0, hero_cy, 180.0, 136.0, COLOR_GLOW_INNER)
+    if SHOW_HERO_GLOW:
+      self._draw_glow(cx, hero_cy, 460.0, 166.0, COLOR_GLOW_OUTER)
+      self._draw_glow(cx - 115.0, hero_cy, 198.0, 148.0, COLOR_GLOW_INNER)
 
-    logo_x = rect.x + (rect.width - self._logo_tex.width) / 2.0
-    logo_y = hero_cy - self._logo_tex.height / 2.0
-    rl.draw_texture_ex(self._logo_tex, rl.Vector2(logo_x, logo_y), 0.0, 1.0, rl.WHITE)
+    if SHOW_HERO_LOGO:
+      logo_x = rect.x + (rect.width - self._logo_tex.width) / 2.0
+      logo_y = hero_cy - self._logo_tex.height / 2.0
+      rl.draw_texture_ex(self._logo_tex, rl.Vector2(logo_x, logo_y), 0.0, 1.0, rl.WHITE)
 
   def _render_top_bar(self, rect: rl.Rectangle) -> None:
     bar_y = rect.y + TOP_BAR_Y
@@ -276,44 +294,48 @@ class MiciHomeLayout(Widget):
     bar_cy = bar_y + bar_h / 2.0
 
     # Left: 12-hour KST clock (large, clean driver-seat readability)
-    clock_str = format_clock_12h(kst_now())
-    clock_font = gui_app.font(FontWeight.SEMI_BOLD)
-    clock_w = math.ceil(measure_text_cached(clock_font, clock_str, CLOCK_FONT_SIZE).x)
-    clock_x = rect.x + PAD_X
-    gui_label(
-      rl.Rectangle(clock_x, bar_y, clock_w + 2, bar_h),
-      clock_str,
-      CLOCK_FONT_SIZE,
-      COLOR_CLOCK,
-      FontWeight.SEMI_BOLD,
-      alignment=TextAlignment.LEFT,
-      elide_right=False,
-    )
-    left_end = clock_x + clock_w
+    left_end = rect.x + PAD_X
+    if SHOW_CLOCK:
+      clock_str = format_clock_12h(kst_now())
+      clock_font = gui_app.font(FontWeight.SEMI_BOLD)
+      clock_w = math.ceil(measure_text_cached(clock_font, clock_str, CLOCK_FONT_SIZE).x)
+      clock_x = rect.x + PAD_X
+      gui_label(
+        rl.Rectangle(clock_x, bar_y, clock_w + 2, bar_h),
+        clock_str,
+        CLOCK_FONT_SIZE,
+        COLOR_CLOCK,
+        FontWeight.SEMI_BOLD,
+        alignment=TextAlignment.LEFT,
+        elide_right=False,
+      )
+      left_end = clock_x + clock_w
 
     # Right: Status icons (drawn right-to-left)
     cursor_x = rect.x + rect.width - PAD_X
 
-    settings_x = cursor_x - self._settings_tex.width
-    settings_y = bar_cy - self._settings_tex.height / 2.0
-    settings_alpha = 255 if self.is_pressed else int(255 * 0.88)
-    rl.draw_texture_ex(self._settings_tex, rl.Vector2(settings_x, settings_y), 0.0, 1.0,
-                       rl.Color(255, 255, 255, settings_alpha))
-    cursor_x = settings_x - ICON_SPACING
+    if SHOW_SETTINGS_ICON:
+      settings_x = cursor_x - self._settings_tex.width
+      settings_y = bar_cy - self._settings_tex.height / 2.0
+      settings_alpha = 255 if self.is_pressed else int(255 * 0.88)
+      rl.draw_texture_ex(self._settings_tex, rl.Vector2(settings_x, settings_y), 0.0, 1.0,
+                         rl.Color(255, 255, 255, settings_alpha))
+      cursor_x = settings_x - ICON_SPACING
 
-    net_w = self._network_icon.rect.width
-    net_h = self._network_icon.rect.height
-    self._network_icon.render(rl.Rectangle(cursor_x - net_w, bar_cy - net_h / 2.0, net_w, net_h))
-    cursor_x = cursor_x - net_w - ICON_SPACING
+    if SHOW_NETWORK_ICON:
+      net_w = self._network_icon.rect.width
+      net_h = self._network_icon.rect.height
+      self._network_icon.render(rl.Rectangle(cursor_x - net_w, bar_cy - net_h / 2.0, net_w, net_h))
+      cursor_x = cursor_x - net_w - ICON_SPACING
 
-    if self._experimental_mode:
+    if SHOW_EXPERIMENTAL_ICON and self._experimental_mode:
       exp_x = cursor_x - self._experimental_tex.width
       exp_y = bar_cy - self._experimental_tex.height / 2.0
       rl.draw_texture_ex(self._experimental_tex, rl.Vector2(exp_x, exp_y), 0.0, 1.0,
                          rl.Color(255, 255, 255, int(255 * 0.95)))
       cursor_x = exp_x - ICON_SPACING
 
-    if ui_state.recording_audio:
+    if SHOW_MIC_ICON and ui_state.recording_audio:
       mic_x = cursor_x - self._mic_tex.width
       mic_y = bar_cy - self._mic_tex.height / 2.0
       rl.draw_texture_ex(self._mic_tex, rl.Vector2(mic_x, mic_y), 0.0, 1.0,
@@ -323,37 +345,39 @@ class MiciHomeLayout(Widget):
     icons_left = cursor_x + ICON_SPACING
 
     # Center: Single external accelerator badge (eGPU or Jetson)
-    ext_badge = select_external_badge()
-    badge_min_x = left_end + 10
-    badge_max_x = icons_left - 10
-    avail_w = badge_max_x - badge_min_x
-    badge_y = bar_cy - BADGE_HEIGHT / 2.0
+    if SHOW_EXT_BADGE:
+      ext_badge = select_external_badge()
+      badge_min_x = left_end + 10
+      badge_max_x = icons_left - 10
+      avail_w = badge_max_x - badge_min_x
+      badge_y = bar_cy - BADGE_HEIGHT / 2.0
 
-    if ext_badge and avail_w > 0:
-      text = ext_badge[0]
-      if text:
-        is_ascii = text.isascii()
-        weight = FontWeight.SEMI_BOLD if is_ascii else FontWeight.DISPLAY
-        font_size = BADGE_FONT_SIZE if is_ascii else min(BADGE_FONT_SIZE, 30)
-        pad_x = 10 if font_size <= 22 else 18
-        natural_w = math.ceil(measure_text_cached(gui_app.font(weight), text, font_size).x) + 2 * pad_x + 1
-        pill_w = min(avail_w, natural_w)
-        screen_cx = rect.x + rect.width / 2.0
-        pill_x = max(badge_min_x, min(screen_cx - pill_w / 2.0, badge_max_x - pill_w))
-        draw_jetlink_badge(
-          ext_badge,
-          rl.Rectangle(pill_x, badge_y, pill_w, BADGE_HEIGHT),
-          BADGE_FONT_SIZE,
-        )
+      if ext_badge and avail_w > 0:
+        text = ext_badge[0]
+        if text:
+          is_ascii = text.isascii()
+          weight = FontWeight.SEMI_BOLD if is_ascii else FontWeight.DISPLAY
+          font_size = BADGE_FONT_SIZE if is_ascii else min(BADGE_FONT_SIZE, 30)
+          pad_x = 10 if font_size <= 22 else 18
+          natural_w = math.ceil(measure_text_cached(gui_app.font(weight), text, font_size).x) + 2 * pad_x + 1
+          pill_w = min(avail_w, natural_w)
+          screen_cx = rect.x + rect.width / 2.0
+          pill_x = max(badge_min_x, min(screen_cx - pill_w / 2.0, badge_max_x - pill_w))
+          draw_jetlink_badge(
+            ext_badge,
+            rl.Rectangle(pill_x, badge_y, pill_w, BADGE_HEIGHT),
+            BADGE_FONT_SIZE,
+          )
 
   def _render_footer(self, rect: rl.Rectangle) -> None:
-    divider_y = rect.y + DIVIDER_Y
-    rl.draw_line_ex(
-      rl.Vector2(rect.x + PAD_X, divider_y),
-      rl.Vector2(rect.x + rect.width - PAD_X, divider_y),
-      1.0,
-      COLOR_DIVIDER,
-    )
+    if SHOW_DIVIDER:
+      divider_y = rect.y + DIVIDER_Y
+      rl.draw_line_ex(
+        rl.Vector2(rect.x + PAD_X, divider_y),
+        rl.Vector2(rect.x + rect.width - PAD_X, divider_y),
+        1.0,
+        COLOR_DIVIDER,
+      )
 
     footer_y = rect.y + FOOTER_Y
     footer_h = FOOTER_H
@@ -363,54 +387,69 @@ class MiciHomeLayout(Widget):
     is_online = bool(self._ip_address and self._ip_address != "Offline")
     dot_color = COLOR_DOT_ONLINE if is_online else COLOR_DOT_OFFLINE
     ip_color = COLOR_IP_ONLINE if is_online else COLOR_IP_OFFLINE
-    ip_font = gui_app.font(FontWeight.SEMI_BOLD)
-    ip_w = min(math.ceil(measure_text_cached(ip_font, self._ip_address, IP_FONT_SIZE).x) + 2, IP_MAX_W)
-    ip_x = rect.x + rect.width - PAD_X - ip_w
-    gui_label(
-      rl.Rectangle(ip_x, footer_y, ip_w, footer_h),
-      self._ip_address,
-      IP_FONT_SIZE,
-      ip_color,
-      FontWeight.SEMI_BOLD,
-      alignment=TextAlignment.RIGHT,
-      elide_right=True,
-    )
-    dot_cx = ip_x - 8 - DOT_RADIUS
-    rl.draw_circle_v(rl.Vector2(dot_cx, footer_cy), DOT_RADIUS, dot_color)
-    right_limit = dot_cx - DOT_RADIUS - 10
+    right_limit = rect.x + rect.width - PAD_X
 
-    # Left: Branch pill + compact commit hash (auto-fits without crowding long IPs)
+    if SHOW_IP:
+      ip_font = gui_app.font(FontWeight.SEMI_BOLD)
+      ip_w = min(math.ceil(measure_text_cached(ip_font, self._ip_address, IP_FONT_SIZE).x) + 2, IP_MAX_W)
+      ip_x = rect.x + rect.width - PAD_X - ip_w
+      gui_label(
+        rl.Rectangle(ip_x, footer_y, ip_w, footer_h),
+        self._ip_address,
+        IP_FONT_SIZE,
+        ip_color,
+        FontWeight.SEMI_BOLD,
+        alignment=TextAlignment.RIGHT,
+        elide_right=True,
+      )
+      right_limit = ip_x - 8
+
+    if SHOW_ONLINE_DOT:
+      dot_cx = right_limit - DOT_RADIUS
+      rl.draw_circle_v(rl.Vector2(dot_cx, footer_cy), DOT_RADIUS, dot_color)
+      right_limit = dot_cx - DOT_RADIUS - 10
+
+    # Left: Branch pill + compact commit date/hash (auto-fits without crowding long IPs)
     if self._version_text is not None:
       release_branch = self._version_text[1] in RELEASE_BRANCHES
       branch_name = "release" if release_branch else self._version_text[1]
       commit_short = self._version_text[2]
       date_str = self._version_text[3]
-      meta_text = (date_str[5:] if len(date_str) >= 10 else date_str) if release_branch else commit_short
+      date_short = date_str[5:] if len(date_str) >= 10 else date_str
+      if FOOTER_META_MODE == "date":
+        meta_text = date_short or commit_short
+      elif FOOTER_META_MODE == "date_hash":
+        meta_text = f"{date_short} {commit_short}".strip()
+      else:
+        meta_text = date_short if release_branch else commit_short
 
-      pill_x = rect.x + PAD_X
-      pill_y = footer_cy - BRANCH_PILL_H / 2.0
-      branch_font = gui_app.font(FontWeight.SEMI_BOLD)
-      branch_w = math.ceil(measure_text_cached(branch_font, branch_name, BRANCH_FONT_SIZE).x) + 2
-      max_pill_w = min(BRANCH_PILL_MAX_W, max(BRANCH_PILL_MIN_W, right_limit - pill_x))
-      pill_w = min(max_pill_w, max(BRANCH_PILL_MIN_W, branch_w + 2 * BRANCH_PILL_PAD_X))
-      pill_rect = rl.Rectangle(pill_x, pill_y, pill_w, BRANCH_PILL_H)
+      left_cursor = rect.x + PAD_X
+      if SHOW_BRANCH_PILL:
+        pill_x = left_cursor
+        pill_y = footer_cy - BRANCH_PILL_H / 2.0
+        branch_font = gui_app.font(FontWeight.SEMI_BOLD)
+        branch_w = math.ceil(measure_text_cached(branch_font, branch_name, BRANCH_FONT_SIZE).x) + 2
+        max_pill_w = min(BRANCH_PILL_MAX_W, max(BRANCH_PILL_MIN_W, right_limit - pill_x))
+        pill_w = min(max_pill_w, max(BRANCH_PILL_MIN_W, branch_w + 2 * BRANCH_PILL_PAD_X))
+        pill_rect = rl.Rectangle(pill_x, pill_y, pill_w, BRANCH_PILL_H)
 
-      rl.draw_rectangle_rounded(pill_rect, 0.42, 8, COLOR_PILL_BG)
-      rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.42, 8, 1.5, COLOR_PILL_BORDER)
-      gui_label(
-        rl.Rectangle(pill_rect.x + BRANCH_PILL_PAD_X, pill_rect.y,
-                     pill_rect.width - 2 * BRANCH_PILL_PAD_X, pill_rect.height),
-        branch_name,
-        BRANCH_FONT_SIZE,
-        COLOR_PILL_TEXT,
-        FontWeight.SEMI_BOLD,
-        alignment=TextAlignment.CENTER,
-        elide_right=True,
-      )
+        rl.draw_rectangle_rounded(pill_rect, 0.42, 8, COLOR_PILL_BG)
+        rl.draw_rectangle_rounded_lines_ex(pill_rect, 0.42, 8, 1.5, COLOR_PILL_BORDER)
+        gui_label(
+          rl.Rectangle(pill_rect.x + BRANCH_PILL_PAD_X, pill_rect.y,
+                       pill_rect.width - 2 * BRANCH_PILL_PAD_X, pill_rect.height),
+          branch_name,
+          BRANCH_FONT_SIZE,
+          COLOR_PILL_TEXT,
+          FontWeight.SEMI_BOLD,
+          alignment=TextAlignment.CENTER,
+          elide_right=True,
+        )
+        left_cursor = pill_rect.x + pill_rect.width + 10
 
-      meta_x = pill_rect.x + pill_rect.width + 10
+      meta_x = left_cursor
       meta_avail_w = right_limit - meta_x
-      if meta_text and meta_avail_w > 0:
+      if SHOW_FOOTER_META and meta_text and meta_avail_w > 0:
         meta_font = gui_app.font(FontWeight.MEDIUM)
         chosen_size = None
         for candidate_size in (FOOTER_HASH_FONT_SIZE, FOOTER_HASH_MIN_FONT_SIZE):
