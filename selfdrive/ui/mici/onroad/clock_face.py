@@ -1,4 +1,4 @@
-"""LXXNATIC Lunar digital clock that replaces the C4 onroad view when NewUi is 2.
+"""LXXNA clock digital clock face that replaces the C4 onroad view when NewUi is 2.
 
 Display only: alerts are still drawn on top by AugmentedRoadView, and nothing
 here reads or changes driving control.
@@ -53,7 +53,7 @@ INTER_FONT_SPECS = {
   ("semibold", "ui"): ("Inter-SemiBold.ttf", 42, tuple(range(0x20, 0x7F))),
 }
 
-# Finalized LXXNATIC Lunar Chrono palettes (day / night).
+# Finalized LXXNA clock palettes (day / night).
 DAY = {
   "time": (255, 255, 255),
   "colon": (255, 255, 255),

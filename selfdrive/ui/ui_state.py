@@ -16,7 +16,7 @@ from openpilot.system.hardware import HARDWARE, PC
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
 
 # NewUi modes (comma 4 only):
-# 0 = LXXNATIC UI 1 (compact), 1 = LXXNATIC UI 2 (bold), 2 = clock face, 3 = robot face, 4 = robot_LXXNA (Ice Sky).
+# 0 = LXXNATIC UI 1 (compact), 1 = LXXNATIC UI 2 (bold), 2 = LXXNA clock, 3 = robot face, 4 = robot_LXXNA (Ice Sky).
 NEW_UI_LXXNATIC_1 = 0
 NEW_UI_LXXNATIC_2 = 1
 NEW_UI_CARROT = NEW_UI_LXXNATIC_1
@@ -124,10 +124,10 @@ class UIState:
     self.usbgpu_recovery_badge: tuple[str, str] | None = None
     self.egpu_badge: tuple[str, str] | None = None
     self._egpu_update_time: float = float('-inf')
-    # NewUi 0/1: LXXNATIC HUD (layouts 1/2); 2: clock; 3: robot face; 4: robot_LXXNA (Ice Sky).
+    # NewUi 0/1: LXXNATIC HUD (layouts 1/2); 2: LXXNA clock; 3: robot face; 4: robot_LXXNA (Ice Sky).
     self.new_ui_mode: int = NEW_UI_LXXNATIC_1
-    self.new_ui: bool = False          # 2-4: full-screen face mode (clock / robot / robot_LXXNA)
-    self.clock_ui: bool = False        # 2: an analog clock replaces the onroad view
+    self.new_ui: bool = False          # 2-4: full-screen face mode (LXXNA clock / robot / robot_LXXNA)
+    self.clock_ui: bool = False        # 2: LXXNA clock replaces the onroad view
     self.robot_ui: bool = False        # 3/4: a robot face replaces the onroad view
     self.robot_lxxna_ui: bool = False  # 4: robot_LXXNA Ice Sky palette
     self._new_ui_update_time: float = float('-inf')

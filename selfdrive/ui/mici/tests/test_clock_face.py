@@ -1,4 +1,4 @@
-"""NewUi=2 LXXNATIC Lunar digital clock face: bezel geometry, formatting, palettes, night switching, draw calls."""
+"""NewUi=2 LXXNA clock face: bezel geometry, formatting, palettes, night switching, draw calls."""
 import ast
 import importlib.util
 from datetime import UTC, datetime
