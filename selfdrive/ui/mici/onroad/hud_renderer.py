@@ -297,10 +297,11 @@ class HudRenderer(Widget):
     return lxxnatic_hud
 
   def draw_egpu_status(self, rect: rl.Rectangle) -> None:
-    """Draw a single unified external accelerator pill (eGPU or jetSON) across all comma 4 modes.
+    """Draw a single unified external accelerator indicator (eGPU or jetSON) across all comma 4 modes.
 
-    NewUi 0/1 (LXXNATIC UI) place the pill at top center; NewUi 2-4 (clock/robot faces)
-    place it in the top-right eGPU slot. Both yield to top alerts.
+    NewUi 0/1 (LXXNATIC UI) place the pill at top center; NewUi 2 (LXXNA clock) renders the
+    simplified circular dot at top right; NewUi 3-4 (robot faces) place the pill at top right.
+    All yield to top alerts.
     """
     if not getattr(self, "_can_draw_top_icons", True):
       return

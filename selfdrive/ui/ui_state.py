@@ -128,6 +128,7 @@ class UIState:
     self.new_ui_mode: int = NEW_UI_LXXNATIC_1
     self.new_ui: bool = False          # 2-4: full-screen face mode (LXXNA clock / robot / robot_LXXNA)
     self.clock_ui: bool = False        # 2: LXXNA clock replaces the onroad view
+    self.clock_night_blend: float = 0.0  # 0.0 (day) .. 1.0 (night), updated by ClockFace.render
     self.robot_ui: bool = False        # 3/4: a robot face replaces the onroad view
     self.robot_lxxna_ui: bool = False  # 4: robot_LXXNA Ice Sky palette
     self._new_ui_update_time: float = float('-inf')

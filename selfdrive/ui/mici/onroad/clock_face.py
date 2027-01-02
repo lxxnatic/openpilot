@@ -5,12 +5,13 @@ here reads or changes driving control.
 
 Reference layout is 536x240 (comma 4 panel), scaled proportionally into the
 target rectangle:
-- Deep-space radial glow and 28-star field (glow remains active at night with
-  the night palette).
+- Deep-space radial glow (420/260) and 80-star field (glow and stars remain
+  active at night with the night palette).
 - 60-second rounded bezel progress ring starting at top-center clockwise
   (active day and night with dimmer night opacity).
-- 12-hour Inter Medium hero time (HH:MM) with solid colon, right-aligned AM/PM
-  badge clear of the digits, and YYYY.MM.DD DAY date line (numeric seconds removed).
+- 12-hour Inter Medium hero time (150px HH:MM centered at 268,140 with +0.05
+  tracking) with solid colon, centered 40px AM/PM badge above the digits
+  (268,45), and numeric seconds/date hidden.
 
 Darkness follows the sun, not the camera: on the Traverse the road camera's
 light estimate (100 - exposure %) reads 81-86 at night and also about 87 in
@@ -48,42 +49,98 @@ INTER_FONT_DIR = Path(__file__).resolve().parents[3] / "assets" / "fonts"
 INTER_EM_TO_RAYLIB = (2728 + 680) / 2816.0
 _HERO_CHARS = frozenset("0123456789:")
 INTER_FONT_SPECS = {
-  ("medium", "hero"): ("Inter-Medium.ttf", 160, tuple(ord(c) for c in "0123456789:")),
+  ("medium", "hero"): ("Inter-Medium.ttf", 184, tuple(ord(c) for c in "0123456789:")),
   ("medium", "ui"): ("Inter-Medium.ttf", 52, tuple(range(0x20, 0x7F))),
-  ("semibold", "ui"): ("Inter-SemiBold.ttf", 42, tuple(range(0x20, 0x7F))),
+  ("semibold", "ui"): ("Inter-SemiBold.ttf", 52, tuple(range(0x20, 0x7F))),
 }
 
 # Finalized LXXNA clock palettes (day / night).
 DAY = {
-  "time": (255, 255, 255),
-  "colon": (255, 255, 255),
-  "accent": (184, 232, 255),
-  "text": (241, 245, 249),
-  "muted": (148, 163, 184),
-  "lat_on": (138, 218, 255),
-  "lat_off": (100, 116, 139),
-  "card_bg": (18, 26, 36),
-  "bg_glow": (26, 58, 82),
+  "time": (255, 255, 255),      # #FFFFFF
+  "colon": (255, 255, 255),     # #FFFFFF
+  "accent": (179, 231, 255),    # #B3E7FF
+  "text": (241, 245, 249),      # #F1F5F9
+  "muted": (0, 0, 0),           # #000000
+  "bg_glow": (138, 204, 255),   # #8ACCFF
+  "star": (241, 245, 249),      # #F1F5F9
+  "sec": (184, 232, 255),       # #B8E8FF
 }
 NIGHT = {
-  "time": (155, 199, 223),
-  "colon": (255, 255, 255),
-  "accent": (215, 240, 254),
-  "text": (135, 165, 186),
-  "muted": (73, 91, 107),
-  "lat_on": (95, 168, 211),
-  "lat_off": (51, 65, 80),
-  "card_bg": (9, 14, 20),
-  "bg_glow": (11, 29, 44),
+  "time": (240, 240, 240),      # #F0F0F0
+  "colon": (240, 240, 240),     # #F0F0F0
+  "accent": (179, 224, 244),    # #B3E0F4
+  "text": (135, 165, 186),      # #87A5BA
+  "muted": (0, 0, 0),           # #000000
+  "bg_glow": (138, 204, 255),   # #8ACCFF
+  "star": (135, 165, 186),      # #87A5BA
+  "sec": (155, 199, 223),       # #9BC7DF
 }
 
+# Night visibility toggles
 HIDE_SEC_NIGHT = False
 HIDE_GLOW_NIGHT = False
+HIDE_STARFIELD_NIGHT = False
+
+# Element visibility toggles
+SHOW_TIME_MAIN = True
+SHOW_COLON = True
+SHOW_AMPM = True
+SHOW_SECONDS = False
+SHOW_DATE = False
+SHOW_BEZEL_RING = True
+SHOW_BG_GLOW = True
+SHOW_STARFIELD = True
+
+# bgGlow
+BG_GLOW_X = 268.0
+BG_GLOW_Y = 120.0
+BG_GLOW_RADIUS = 420.0
+BG_GLOW_INNER_RADIUS = 260.0
+BG_GLOW_OPACITY = 0.20
+
+# starfield
+STAR_COUNT = 80
+STAR_SIZE_SCALE = 1.0
+STAR_OPACITY = 0.50
+
+# bezelRing
+BEZEL_PAD_X = 6.0
+BEZEL_PAD_Y = 6.0
+BEZEL_RADIUS = 34.0
+BEZEL_LINE_WIDTH = 3.0
+BEZEL_OPACITY = 0.90
+BEZEL_NIGHT_SCALE = 0.78
+BEZEL_SHOW_TRACK = True
+BEZEL_TRACK_OPACITY = 0.20
+BEZEL_SHOW_TIP_DOT = False
+
+# timeMain
+TIME_X = 268.0
+TIME_Y = 140.0
+TIME_SIZE = 150.0
+TIME_TRACKING = 0.05
+TIME_FORMAT_24H = False
+TIME_OPACITY = 1.0
+
+# colon
+COLON_SIZE_RATIO = 0.88
+COLON_Y_OFFSET = -8.0
+COLON_GAP = 6.0
+COLON_BLINK = False
+COLON_OPACITY = 1.0
+
+# ampm
+AMPM_AUTO_ANCHOR = False
+AMPM_X = 268.0
+AMPM_Y = 45.0
+AMPM_SIZE = 40.0
+AMPM_TRACKING = 0.08
+AMPM_OPACITY = 0.88
 
 
-def _build_starfield() -> tuple[tuple[float, float, float, float], ...]:
+def _build_starfield(count: int = STAR_COUNT) -> tuple[tuple[float, float, float, float], ...]:
   stars = []
-  for i in range(28):
+  for i in range(count):
     s1 = math.sin(i * 12.9898 + 4.1414) * 43758.5453
     r1 = s1 - math.floor(s1)
     s2 = math.sin(i * 78.233 + 1.234) * 19283.475
@@ -369,41 +426,42 @@ class ClockFace:
   def _draw_background(self, rect: rl.Rectangle, ox: float, oy: float, sx: float, sy: float, s: float, t: float) -> None:
     rl.draw_rectangle_rec(rect, rl.BLACK)
     glow_alpha = (1.0 - t) if HIDE_GLOW_NIGHT else 1.0
-    if glow_alpha <= 0.01:
-      return
+    if SHOW_BG_GLOW and glow_alpha > 0.01:
+      # AugmentedRoadView already holds scissor clipping on _content_rect; do not call end_scissor_mode() here.
+      _draw_circle_gradient(ox + BG_GLOW_X * sx, oy + BG_GLOW_Y * sy,
+                            max(1.0, BG_GLOW_RADIUS * s),
+                            mix(DAY["bg_glow"], NIGHT["bg_glow"], t, BG_GLOW_OPACITY * glow_alpha),
+                            mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
+      _draw_circle_gradient(ox + BG_GLOW_X * sx, oy + (BG_GLOW_Y - 12.0) * sy,
+                            max(1.0, BG_GLOW_INNER_RADIUS * s),
+                            mix(DAY["bg_glow"], NIGHT["bg_glow"], t, BG_GLOW_OPACITY * 0.94 * glow_alpha),
+                            mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
 
-    # AugmentedRoadView already holds scissor clipping on _content_rect; do not call end_scissor_mode() here.
-    _draw_circle_gradient(ox + 268.0 * sx, oy + 108.0 * sy,
-                          max(1.0, 290.0 * s),
-                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.34 * glow_alpha),
-                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
-    _draw_circle_gradient(ox + 268.0 * sx, oy + 96.0 * sy,
-                          max(1.0, 160.0 * s),
-                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.32 * glow_alpha),
-                          mix(DAY["bg_glow"], NIGHT["bg_glow"], t, 0.0))
-
-    for star_x, star_y, star_r, star_a in _STARS:
-      rl.draw_circle_v(rl.Vector2(ox + star_x * sx, oy + star_y * sy), star_r * s,
-                       mix(DAY["text"], NIGHT["text"], t, star_a * 0.55 * glow_alpha))
+    star_alpha = (1.0 - t) if HIDE_STARFIELD_NIGHT else 1.0
+    if SHOW_STARFIELD and star_alpha > 0.01:
+      for star_x, star_y, star_r, star_a in _STARS:
+        rl.draw_circle_v(rl.Vector2(ox + star_x * sx, oy + star_y * sy), star_r * STAR_SIZE_SCALE * s,
+                         mix(DAY["star"], NIGHT["star"], t, star_a * STAR_OPACITY * star_alpha))
 
   def _draw_bezel_sec_bar(self, ox: float, oy: float, w: float, h: float,
                           sx: float, sy: float, s: float, t: float, progress: float, sec_alpha: float) -> None:
-    if sec_alpha <= 0.02:
+    if not SHOW_BEZEL_RING or sec_alpha <= 0.02:
       return
-    op = 0.9 * (1.0 - 0.22 * t) * sec_alpha
-    pad_x = 6.0 * sx
-    pad_y = 6.0 * sy
+    op = BEZEL_OPACITY * (1.0 - (1.0 - BEZEL_NIGHT_SCALE) * t) * sec_alpha
+    pad_x = BEZEL_PAD_X * sx
+    pad_y = BEZEL_PAD_Y * sy
     bx = ox + pad_x
     by = oy + pad_y
     bw = w - 2.0 * pad_x
     bh = h - 2.0 * pad_y
-    br = 34.0 * s
-    line_w = 3.0 * s
+    br = BEZEL_RADIUS * s
+    line_w = BEZEL_LINE_WIDTH * s
 
-    track_color = mix(DAY["muted"], NIGHT["muted"], t, 0.2 * op)
-    track_pts = bezel_arc_points(bx, by, bw, bh, br, 1.0, steps=120)
-    for i in range(len(track_pts) - 1):
-      rl.draw_line_ex(rl.Vector2(*track_pts[i]), rl.Vector2(*track_pts[i + 1]), line_w, track_color)
+    if BEZEL_SHOW_TRACK:
+      track_color = mix(DAY["muted"], NIGHT["muted"], t, BEZEL_TRACK_OPACITY * op)
+      track_pts = bezel_arc_points(bx, by, bw, bh, br, 1.0, steps=120)
+      for i in range(len(track_pts) - 1):
+        rl.draw_line_ex(rl.Vector2(*track_pts[i]), rl.Vector2(*track_pts[i + 1]), line_w, track_color)
 
     p = max(0.0, min(1.0, progress))
     if p > 0.0:
@@ -415,6 +473,9 @@ class ClockFace:
       cap_r = line_w * 0.5
       rl.draw_circle_v(rl.Vector2(*arc_pts[0]), cap_r, active_color)
       rl.draw_circle_v(rl.Vector2(*arc_pts[-1]), cap_r, active_color)
+      if BEZEL_SHOW_TIP_DOT:
+        rl.draw_circle_v(rl.Vector2(*arc_pts[-1]), max(2.0 * s, line_w * 0.9),
+                         rl.Color(255, 255, 255, _clamp_byte(255.0 * op)))
 
   def render(self, rect: rl.Rectangle, timestamp: float | None = None, night: bool | None = None) -> None:
     if self._started_frame != ui_state.started_frame:
@@ -433,6 +494,7 @@ class ClockFace:
       self._blend.x = float(is_night)
       self._snap_blend = False
     t = self._blend.update(float(is_night))
+    ui_state.clock_night_blend = t
 
     ox, oy, w, h = float(rect.x), float(rect.y), float(rect.width), float(rect.height)
     sx = w / REF_W
@@ -442,42 +504,59 @@ class ClockFace:
     local = kst_now(ts)
     frac = ts - math.floor(ts)
     sec_progress = (local.second + frac) / 60.0
-    sec_alpha = 1.0
+    sec_alpha = (1.0 - t) if HIDE_SEC_NIGHT else 1.0
 
     self._draw_background(rect, ox, oy, sx, sy, s, t)
     self._draw_bezel_sec_bar(ox, oy, w, h, sx, sy, s, t, sec_progress, sec_alpha)
 
     hh, mm, _ss, ampm = format_12h_time(local)
+    if TIME_FORMAT_24H:
+      hh = f"{local.hour:02d}"
 
-    # timeMain: 12h HH:MM dead-centered on screen; AM/PM attaches to the left without shifting it
-    tm_size = 130.0 * s
-    tm_x = ox + 268.0 * sx
-    tm_y = oy + 112.0 * sy
-    gap = tm_size * 0.05
-    w_h = self._fonts.measure(hh, tm_size, weight="medium", tracking_em=-0.06)
-    w_m = self._fonts.measure(mm, tm_size, weight="medium", tracking_em=-0.06)
-    w_colon = self._fonts.measure(":", tm_size, weight="medium", tracking_em=0.0)
-    total_w = w_h + gap + w_colon + gap + w_m
+    # timeMain: HH:MM centered at (TIME_X, TIME_Y)
+    tm_size = TIME_SIZE * s
+    tm_x = ox + TIME_X * sx
+    tm_y = oy + TIME_Y * sy
+    colon_size = tm_size * COLON_SIZE_RATIO
+    gap = COLON_GAP * s if SHOW_COLON else 0.0
+    w_h = self._fonts.measure(hh, tm_size, weight="medium", tracking_em=TIME_TRACKING)
+    w_m = self._fonts.measure(mm, tm_size, weight="medium", tracking_em=TIME_TRACKING)
+    w_colon = self._fonts.measure(":", colon_size, weight="medium", tracking_em=0.0) if SHOW_COLON else 0.0
+    total_w = w_h + (gap + w_colon + gap if SHOW_COLON else gap * 2.0) + w_m
     start_x = tm_x - total_w * 0.5
 
-    time_color = mix(DAY["time"], NIGHT["time"], t, 1.0)
-    colon_color = mix(DAY["colon"], NIGHT["colon"], t, 1.0)
-    self._fonts.draw(hh, start_x + w_h * 0.5, tm_y, tm_size, time_color,
-                     weight="medium", tracking_em=-0.06, align="center")
-    self._fonts.draw(":", start_x + w_h + gap + w_colon * 0.5, tm_y - tm_size * 0.06, tm_size * 0.88,
-                     colon_color, weight="medium", tracking_em=0.0, align="center")
-    self._fonts.draw(mm, start_x + w_h + gap + w_colon + gap + w_m * 0.5, tm_y, tm_size, time_color,
-                     weight="medium", tracking_em=-0.06, align="center")
+    if SHOW_TIME_MAIN:
+      time_color = mix(DAY["time"], NIGHT["time"], t, TIME_OPACITY)
+      self._fonts.draw(hh, start_x + w_h * 0.5, tm_y, tm_size, time_color,
+                       weight="medium", tracking_em=TIME_TRACKING, align="center")
+      if SHOW_COLON:
+        blink_factor = (1.0 if frac < 0.55 else 0.22) if COLON_BLINK else 1.0
+        colon_color = mix(DAY["colon"], NIGHT["colon"], t, COLON_OPACITY * blink_factor)
+        self._fonts.draw(":", start_x + w_h + gap + w_colon * 0.5, tm_y + COLON_Y_OFFSET * sy, colon_size,
+                         colon_color, weight="medium", tracking_em=0.0, align="center")
+      mm_offset = w_h + (gap + w_colon + gap if SHOW_COLON else gap * 2.0) + w_m * 0.5
+      self._fonts.draw(mm, start_x + mm_offset, tm_y, tm_size, time_color,
+                       weight="medium", tracking_em=TIME_TRACKING, align="center")
 
-    # ampm: right-aligned left of HH with guaranteed gap and left bezel clearance
-    ampm_size = 26.0 * s
-    w_ampm = self._fonts.measure(ampm, ampm_size, weight="semibold", tracking_em=0.08)
-    ampm_right = max(ox + 20.0 * sx + w_ampm, start_x - 12.0 * sx)
-    self._fonts.draw(ampm, ampm_right, oy + 76.0 * sy, ampm_size,
-                     mix(DAY["accent"], NIGHT["accent"], t, 0.88),
-                     weight="semibold", tracking_em=0.08, align="right")
+    # ampm: centered at (AMPM_X, AMPM_Y) when auto-anchor is disabled
+    if SHOW_AMPM and not TIME_FORMAT_24H:
+      ampm_size = AMPM_SIZE * s
+      ampm_color = mix(DAY["accent"], NIGHT["accent"], t, AMPM_OPACITY)
+      if AMPM_AUTO_ANCHOR:
+        w_ampm = self._fonts.measure(ampm, ampm_size, weight="semibold", tracking_em=AMPM_TRACKING)
+        ampm_right = max(ox + 20.0 * sx + w_ampm, start_x - 12.0 * sx)
+        self._fonts.draw(ampm, ampm_right, oy + 76.0 * sy, ampm_size, ampm_color,
+                         weight="semibold", tracking_em=AMPM_TRACKING, align="right")
+      else:
+        self._fonts.draw(ampm, ox + AMPM_X * sx, oy + AMPM_Y * sy, ampm_size, ampm_color,
+                         weight="semibold", tracking_em=AMPM_TRACKING, align="center")
 
-    # date: YYYY.MM.DD DAY
-    self._fonts.draw(format_date(local), ox + 268.0 * sx, oy + 196.0 * sy, 20.0 * s,
-                     mix(DAY["text"], NIGHT["text"], t, 0.9),
-                     weight="medium", tracking_em=0.05, align="center")
+    # seconds and date are hidden in the finalized layout (SHOW_SECONDS=False, SHOW_DATE=False)
+    if SHOW_SECONDS:
+      self._fonts.draw(_ss, ox + 432.0 * sx, oy + 136.0 * sy, 32.0 * s,
+                       mix(DAY["sec"], NIGHT["sec"], t, 0.82), weight="medium", align="center")
+
+    if SHOW_DATE:
+      self._fonts.draw(format_date(local), ox + 268.0 * sx, oy + 196.0 * sy, 20.0 * s,
+                       mix(DAY["text"], NIGHT["text"], t, 0.9),
+                       weight="medium", tracking_em=0.05, align="center")

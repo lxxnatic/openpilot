@@ -40,6 +40,7 @@ def _make_rl_stub(calls):
     "draw_rectangle_gradient_v",
     "draw_circle",
     "draw_circle_v",
+    "draw_circle_gradient",
     "draw_line_ex",
   ):
     setattr(rl, name, lambda *args, name=name: calls.append((name, *args)))
@@ -653,6 +654,78 @@ def test_compact_hud_renderer_routes_unified_badge_and_detail(monkeypatch):
     renderer.draw_egpu_status(rect)
     assert calls == []
     renderer._can_draw_top_icons = True
+
+
+def test_clock_mode_ext_badge_renders_simplified_dot_with_state_colors_night_and_pulse(lxxnatic_env, monkeypatch):
+  env = lxxnatic_env
+  env.ui.clock_ui = True
+  env.ui.clock_night_blend = 0.0
+  expected_colors = {
+    "active": (179, 231, 255),
+    "ready": (74, 222, 128),
+    "loading": (252, 255, 77),
+    "not_compiled": (251, 146, 60),
+    "error": (239, 68, 68),
+  }
+
+  # Disconnected returns None with zero draws
+  env.calls.clear()
+  env.ui.egpu_badge = None
+  env.ui.jetlink_badge = None
+  assert env.hud_renderer.draw_ext_badge(env.rect, align="right") is None
+  assert env.calls == []
+
+  # Each connected state draws a circular dot with exact RGB, glow r=22.0, specular r=5.5, no pill/text
+  monkeypatch.setattr(env.module.time, "monotonic", lambda: 0.4)  # sin(0.5*pi) == 1.0 -> pulse=1.0
+  for state, rgb in expected_colors.items():
+    env.calls.clear()
+    env.ui.egpu_badge = None
+    env.ui.jetlink_badge = (f"jetSON {state}", state)
+    r = env.hud_renderer.draw_ext_badge(env.rect, align="right")
+    assert r == Rect(489.0, 26.0, 20.0, 20.0)
+    assert not any(c[0] in ("draw_rectangle_rounded", "draw_rectangle_rounded_lines_ex", "draw_text_ex") for c in env.calls)
+    dots = [c for c in env.calls if c[0] == "draw_circle_v"]
+    grads = [c for c in env.calls if c[0] == "draw_circle_gradient"]
+    assert len(dots) == 1 and dots[0][2] == pytest.approx(10.0)
+    assert (dots[0][3].r, dots[0][3].g, dots[0][3].b) == rgb
+    assert dots[0][3].a == round(255 * 0.96)
+    assert len(grads) == 2
+    assert grads[0][1] == Vec2(499.0, 36.0) and grads[0][2] == pytest.approx(22.0)
+    assert (grads[0][3].r, grads[0][3].g, grads[0][3].b) == rgb
+    assert grads[0][3].a == round(255 * 0.45)
+    assert grads[1][2] == pytest.approx(5.5)
+    assert (grads[1][3].r, grads[1][3].g, grads[1][3].b) == (255, 255, 255)
+
+  # Night dimming scales alpha by 75%
+  env.calls.clear()
+  env.ui.clock_night_blend = 1.0
+  env.ui.jetlink_badge = ("jetSON", "active")
+  env.hud_renderer.draw_ext_badge(env.rect, align="right")
+  dot_night = next(c for c in env.calls if c[0] == "draw_circle_v")
+  assert dot_night[3].a == round(255 * 0.96 * 0.75)
+
+  # Loading state pulses across time.monotonic()
+  env.ui.clock_night_blend = 0.0
+  env.ui.jetlink_badge = ("jetSON LOAD", "loading")
+  monkeypatch.setattr(env.module.time, "monotonic", lambda: 1.2)  # sin(1.5*pi) == -1.0 -> pulse=0.16
+  env.calls.clear()
+  env.hud_renderer.draw_ext_badge(env.rect, align="right")
+  dot_dim = next(c for c in env.calls if c[0] == "draw_circle_v")
+  monkeypatch.setattr(env.module.time, "monotonic", lambda: 0.4)  # sin(0.5*pi) == 1.0 -> pulse=1.0
+  env.calls.clear()
+  env.hud_renderer.draw_ext_badge(env.rect, align="right")
+  dot_bright = next(c for c in env.calls if c[0] == "draw_circle_v")
+  assert dot_dim[3].a < dot_bright[3].a
+
+  # Non-clock face mode (robot UI: clock_ui=False) still renders capsule pill
+  env.calls.clear()
+  env.ui.clock_ui = False
+  env.ui.jetlink_badge = ("jetSON READY", "ready")
+  pill_rect = env.hud_renderer.draw_ext_badge(env.rect, align="right")
+  assert pill_rect is not None and pill_rect.height == pytest.approx(34.0)
+  assert any(c[0] == "draw_rectangle_rounded_lines_ex" for c in env.calls)
+  assert any(c[0] == "draw_text_ex" for c in env.calls)
+
 
 
 

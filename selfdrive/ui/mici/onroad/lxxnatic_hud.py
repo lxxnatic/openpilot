@@ -62,6 +62,42 @@ EXT_BADGE_COLORS = {
   "error": rl.Color(239, 68, 68, 245),
 }
 
+# Simplified circular external device indicator for NewUi=2 (LXXNA clock).
+CLOCK_EXT_ENABLED = True
+CLOCK_EXT_X = 499.0
+CLOCK_EXT_Y = 36.0
+CLOCK_EXT_DOT_SIZE = 20.0
+CLOCK_EXT_GLOW_OPACITY = 0.45
+CLOCK_EXT_GLOW_RADIUS = 2.2
+CLOCK_EXT_NIGHT_OPACITY = 0.75
+CLOCK_EXT_SHOW_DISCONNECTED = False
+CLOCK_EXT_PULSE_LOADING = True
+CLOCK_EXT_PULSE_PERIOD_S = 1.6
+CLOCK_EXT_STATE_COLORS = {
+  "active": (179, 231, 255),       # #B3E7FF
+  "ready": (74, 222, 128),         # #4ADE80
+  "loading": (252, 255, 77),       # #FCFF4D
+  "not_compiled": (251, 146, 60),  # #FB923C
+  "error": (239, 68, 68),          # #EF4444
+  "disconnected": (71, 85, 105),   # #475569
+}
+
+_DRAW_CIRCLE_GRADIENT_VECTOR: bool | None = None
+
+
+def _draw_circle_gradient(center_x: float, center_y: float, radius: float,
+                          inner: rl.Color, outer: rl.Color) -> None:
+  """Call raylib DrawCircleGradient across raylib 6.0 (Vector2) and 5.5 (int, int) signatures."""
+  global _DRAW_CIRCLE_GRADIENT_VECTOR
+  if _DRAW_CIRCLE_GRADIENT_VECTOR is not False:
+    try:
+      rl.draw_circle_gradient(rl.Vector2(center_x, center_y), radius, inner, outer)
+      _DRAW_CIRCLE_GRADIENT_VECTOR = True
+      return
+    except TypeError:
+      _DRAW_CIRCLE_GRADIENT_VECTOR = False
+  rl.draw_circle_gradient(int(round(center_x)), int(round(center_y)), radius, inner, outer)
+
 DRIVING_MODES = {
   1: ("ECO", COLOR_ACCENT),
   2: ("SAFE", COLOR_WARN),
@@ -893,9 +929,58 @@ class LxxnaticHud:
       ex_dst = rl.Rectangle(ex_cx, cy, ex_w, ex_h)
       rl.draw_texture_pro(ex_txt, ex_src, ex_dst, rl.Vector2(ex_w * 0.5, ex_h * 0.5), 0.0, rl.WHITE)
 
+  def _draw_clock_ext_dot(self, rect: rl.Rectangle, status: tuple[str, str] | None) -> rl.Rectangle | None:
+    if not CLOCK_EXT_ENABLED:
+      return None
+    if status is None:
+      if not CLOCK_EXT_SHOW_DISCONNECTED:
+        return None
+      state = "disconnected"
+    else:
+      text, state = status
+      if not text or state not in CLOCK_EXT_STATE_COLORS:
+        return None
+    cr, cg, cb = CLOCK_EXT_STATE_COLORS[state]
+    night_t = max(0.0, min(1.0, float(getattr(ui_state, "clock_night_blend", 0.0) or 0.0)))
+    night_factor = 1.0 - (1.0 - CLOCK_EXT_NIGHT_OPACITY) * night_t
+    if state == "loading" and CLOCK_EXT_PULSE_LOADING:
+      phase = (time.monotonic() / CLOCK_EXT_PULSE_PERIOD_S) % 1.0
+      pulse = 0.58 + 0.42 * math.sin(phase * math.pi * 2.0)
+    else:
+      pulse = 1.0
+    alpha = max(0.05, min(1.0, night_factor * pulse))
+
+    sx = rect.width / 536.0
+    sy = rect.height / 240.0
+    s = min(sx, sy)
+    cx = rect.x + CLOCK_EXT_X * sx
+    cy = rect.y + CLOCK_EXT_Y * sy
+    d = CLOCK_EXT_DOT_SIZE * s
+    r = d * 0.5
+
+    if CLOCK_EXT_GLOW_OPACITY > 0.0 and CLOCK_EXT_GLOW_RADIUS > 1.0:
+      glow_r = r * CLOCK_EXT_GLOW_RADIUS
+      glow_a = CLOCK_EXT_GLOW_OPACITY * alpha
+      _draw_circle_gradient(
+        cx, cy, glow_r,
+        rl.Color(cr, cg, cb, _clamp_byte(255.0 * glow_a)),
+        rl.Color(cr, cg, cb, 0),
+      )
+
+    rl.draw_circle_v(rl.Vector2(cx, cy), r, rl.Color(cr, cg, cb, _clamp_byte(255.0 * 0.96 * alpha)))
+    # Keep specular gradient strictly inside dot (0.41r + 0.55r = 0.96r < r) so nothing bleeds outside.
+    _draw_circle_gradient(
+      cx - r * 0.28, cy - r * 0.30, max(1.0, r * 0.55),
+      rl.Color(255, 255, 255, _clamp_byte(255.0 * 0.35 * alpha)),
+      rl.Color(255, 255, 255, 0),
+    )
+    return rl.Rectangle(cx - r, cy - r, d, d)
+
   def draw_ext_badge(self, rect: rl.Rectangle, *, align: str = "center") -> rl.Rectangle | None:
     lay = self._layout()
     status, _source = select_external_badge_with_source()
+    if align == "right" and getattr(ui_state, "clock_ui", False):
+      return self._draw_clock_ext_dot(rect, status)
     if status is None:
       return None
     text, state = status
