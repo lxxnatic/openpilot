@@ -248,8 +248,8 @@ class ClusterUiState:
     safety_sign_type: int | None = None
     safety_sign_distance_m: int | None = None
     safety_sign_limit_kph: int | None = None
-    # ClusterHudLaneChangeEffect for layout 3: 0 the ambient curtain, 1 the shooting star (the default)
-    lane_change_effect: int = 1
+    # ClusterHudLaneChangeEffect for modes 3-6: 0 off, 1 the ambient curtain, 2 the shooting star (the default)
+    lane_change_effect: int = 2
     # ClusterHudLaneChangeEffectTrigger for layout 3: 0 a turn signal, 1 openpilot's lane change (the default), 2 both
     # (a turn signal white, openpilot's lane change in ClusterHudLaneChangeColor's colour)
     lane_change_trigger: int = 1

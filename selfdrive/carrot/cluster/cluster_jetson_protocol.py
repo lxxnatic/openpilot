@@ -275,7 +275,7 @@ def snapshot_from_payload(
     safety_sign_type=s.get("sst"),
     safety_sign_distance_m=s.get("ssd"),
     safety_sign_limit_kph=s.get("ssl"),
-    lane_change_effect=int(s.get("lce", 1)),
+    lane_change_effect=int(s.get("lce", 2)),
     lane_change_trigger=int(s.get("lct", 1)),
     lane_change_color=int(s.get("lcc", 0)),
     tbt_mode=int(s.get("tbt", 1)),

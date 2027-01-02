@@ -924,8 +924,8 @@ class Layout3DrawMixin(ParkDrawMixin):
       self._l3_text("TG", cx, cy, size * 0.46, color, "bold")
     elif kind == "arrive":
       rl.draw_circle_v(rl.Vector2(cx, cy - s * 0.18), s * 0.42, c)
-      rl.draw_circle_v(rl.Vector2(cx, cy - s * 0.18), s * 0.18, rl.Color(*L3.CARD_FILL))
       self._l3_polygon(((cx - s * 0.34, cy - s * 0.02), (cx + s * 0.34, cy - s * 0.02), (cx, cy + s * 0.78)), color)
+      rl.draw_circle_v(rl.Vector2(cx, cy - s * 0.18), s * 0.18, rl.Color(*L3.CARD_FILL))
     else:  # straight
       seg(0.0, 0.78, 0.0, -0.34)
       head(0.0, -0.78, 0.0, -1.0)
@@ -940,6 +940,8 @@ class Layout3DrawMixin(ParkDrawMixin):
       body, bar = L3.collision_bar_stops(view.pulse)
       self._l3_linear(x0, 0.0, L3.DESIGN_W * 0.5, 76.0, body, horizontal=False)
       rl.draw_rectangle_rec(rl.Rectangle(x0, 0.0, L3.DESIGN_W * 0.5, 6.0), rl.Color(*bar))
+      return
+    if view.lane_effect == L3.LANE_EFFECT_OFF:
       return
     side = view.lane_side
     if side is None:

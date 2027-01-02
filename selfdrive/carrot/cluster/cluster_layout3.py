@@ -20,9 +20,10 @@ signal alone) an "ambient" curtain along the top half on its side, white. Signal
 turn signal is enough) turns both red and pulses them every 1.3 s.
 ClusterHudLaneChangeEffectTrigger picks when that effect runs: 0 while a turn signal is on, 1 only during openpilot's
 lane change (the default), 2 both, white for a turn signal and ClusterHudLaneChangeColor's colour (yellow, blue or
-orange) during openpilot's lane change. ClusterHudLaneChangeEffect 1 swaps the curtain for the design's "shooting star": a glowing head flies out from the
-centre along the top edge with a tapered tail, shedding sparks. At the HUD's 10 FPS the head jumps up to ~190 px a
-frame, so the tail also covers the stretch it swept since the last frame and the sparks are spread along it.
+orange) during openpilot's lane change. ClusterHudLaneChangeEffect picks 0 off, 1 the curtain, or 2 the design's
+"shooting star": a glowing head flies out from the centre along the top edge with a tapered tail, shedding sparks.
+At the HUD's 10 FPS the head jumps up to ~190 px a frame, so the tail also covers the stretch it swept since the last
+frame and the sparks are spread along it.
 
 In P the park screen (cluster_park.py) takes over: the song large over its cover's colours, how long in P, or
 without a song a large clock on the left instead of this layout's at the top.
@@ -126,8 +127,9 @@ MAX_DT_S = 0.25          # one frame's step: real time at the HUD's 5-30 FPS, bo
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
 LANE_CHANGE_HOLD_S = 0.3  # bridges a dropped frame between laneChangeStarting and laneChangeFinishing
 CURTAIN_LOOP_RATE = 0.82  # ambient curtain loops a second
-LANE_EFFECT_AMBIENT = 0
-LANE_EFFECT_SHOOTING_STAR = 1
+LANE_EFFECT_OFF = 0
+LANE_EFFECT_AMBIENT = 1
+LANE_EFFECT_SHOOTING_STAR = 2
 LANE_TRIGGER_SIGNAL = 0          # ClusterHudLaneChangeEffectTrigger: a turn signal (or openpilot's lane change), white
 LANE_TRIGGER_LANE_CHANGE = 1     # openpilot's lane change under way only, white (the default)
 LANE_TRIGGER_BOTH = 2            # a turn signal white, openpilot's lane change under way in its own colour
@@ -558,7 +560,12 @@ class Layout3Animator:
     dt = 0.0 if self._last is None else min(MAX_DT_S, max(0.0, now - self._last))
     self._last = now
 
-    effect = LANE_EFFECT_SHOOTING_STAR if state.lane_change_effect == LANE_EFFECT_SHOOTING_STAR else LANE_EFFECT_AMBIENT
+    if state.lane_change_effect == LANE_EFFECT_OFF:
+      effect = LANE_EFFECT_OFF
+    elif state.lane_change_effect == LANE_EFFECT_AMBIENT:
+      effect = LANE_EFFECT_AMBIENT
+    else:
+      effect = LANE_EFFECT_SHOOTING_STAR
     if effect != self._effect:
       self._effect = effect
       self._phase = 0.0
@@ -579,7 +586,9 @@ class Layout3Animator:
     right_col = self._signal == "right" and bool(state.right_blindspot)
 
     trigger = state.lane_change_trigger
-    if trigger == LANE_TRIGGER_SIGNAL or (trigger == LANE_TRIGGER_BOTH and self._side is None):
+    if effect == LANE_EFFECT_OFF:
+      effect_side, auto = None, 0.0
+    elif trigger == LANE_TRIGGER_SIGNAL or (trigger == LANE_TRIGGER_BOTH and self._side is None):
       effect_side, auto = self._signal, 0.0
     else:   # LANE_TRIGGER_LANE_CHANGE, an unknown value too
       effect_side, auto = self._side, 1.0 if trigger == LANE_TRIGGER_BOTH else 0.0
@@ -593,7 +602,7 @@ class Layout3Animator:
 
     star = effect == LANE_EFFECT_SHOOTING_STAR
     self._sweep = 0.0
-    if self._effect_side is not None:
+    if self._effect_side is not None and effect != LANE_EFFECT_OFF:
       previous = self._phase
       self._phase = (self._phase + dt * (STAR_LOOP_RATE if star else CURTAIN_LOOP_RATE)) % 1.0
       if star and not (left_col or right_col):
@@ -601,6 +610,7 @@ class Layout3Animator:
       else:
         self._sparks.clear()
     else:
+      self._phase = 0.0
       self._sparks.clear()
     pulse = pulse_alpha(now)
     for i, (active, col) in enumerate(((state.left_blindspot, left_col), (state.right_blindspot, right_col))):
@@ -635,7 +645,9 @@ class Layout3Animator:
       self._route_progress = 0.0
     return Layout3View(now, self._effect_side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
-                       lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
+                       lane_effect=effect,
+                       star_travel=star_travel(self._phase) if star and self._effect_side is not None else 0.0,
+                       star_sweep=self._sweep,
                        sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks), signal_side=self._signal,
                        lane_color=mix(LANE_CHANGE, lane_change_auto_color(state), self._auto),
                        guidance=self._guidance, nav=self._nav, tbt_mode=tbt_mode, route_progress=self._route_progress)

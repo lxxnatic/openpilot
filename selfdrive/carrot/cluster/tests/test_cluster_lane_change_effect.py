@@ -1,5 +1,5 @@
-"""ClusterHudLaneChangeEffect: what layout 3 (display mode 3) draws on the signalled side. 0 the ambient curtain,
-1 the design's shooting star (a glowing head with a tail and sparks along the top edge).
+"""ClusterHudLaneChangeEffect: what layout 3-6 draw on the signalled side. 0 off (blind-spot collision warning stays
+on), 1 the ambient curtain, 2 the design's shooting star (a glowing head with a tail and sparks along the top edge).
 ClusterHudLaneChangeEffectTrigger: when. 0 a turn signal, 1 openpilot's lane change (the default), 2 both, a turn
 signal white and openpilot's lane change in ClusterHudLaneChangeColor's colour (0 yellow, 1 blue, 2 orange)."""
 import json
@@ -16,10 +16,10 @@ if str(BUNDLE) not in sys.path:
   sys.path.insert(0, str(BUNDLE))
 
 import cluster_layout3 as L3
-from cluster_config import (CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_PARAM,
-                            CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR, CLUSTER_LANE_CHANGE_TRIGGER_PARAM,
-                            normalize_cluster_lane_change_color, normalize_cluster_lane_change_effect,
-                            normalize_cluster_lane_change_trigger)
+from cluster_config import (CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_OFF,
+                            CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR,
+                            CLUSTER_LANE_CHANGE_TRIGGER_PARAM, normalize_cluster_lane_change_color,
+                            normalize_cluster_lane_change_effect, normalize_cluster_lane_change_trigger)
 from cluster_models import SimulatorInput
 from cluster_simulator import ClusterSimulator
 
@@ -51,23 +51,25 @@ def run(animator, state, seconds, fps, start=100.0):
   return views
 
 
-def test_the_setting_normalizes_to_ambient_or_shooting_star():
-  assert L3.LANE_EFFECT_AMBIENT == 0 and L3.LANE_EFFECT_SHOOTING_STAR == STAR == 1
-  for raw, expected in ((None, 1), (0, 0), (1, 1), ("0", 0), (b"0", 0), ("1", 1), (b"1", 1), (2, 1), (-1, 1), ("x", 1),
-                        (True, 1), (False, 1)):
+def test_the_setting_normalizes_to_off_ambient_or_shooting_star():
+  assert (L3.LANE_EFFECT_OFF, CLUSTER_LANE_CHANGE_EFFECT_OFF) == (0, 0)
+  assert L3.LANE_EFFECT_AMBIENT == 1 and L3.LANE_EFFECT_SHOOTING_STAR == STAR == 2
+  for raw, expected in ((None, 2), (0, 0), (1, 1), (2, 2), ("0", 0), (b"0", 0), ("1", 1), (b"1", 1), ("2", 2),
+                        (b"2", 2), (3, 2), (-1, 2), ("x", 2), (True, 2), (False, 2)):
     assert normalize_cluster_lane_change_effect(raw) == expected, raw
 
 
 def test_the_setting_is_registered_and_in_carrot_web_external_hud_basic():
   keys = (ROOT / "common" / "params_keys.h").read_text()
-  assert '{"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "1"}},' in keys, "the shooting star by default"
+  assert '{"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "2"}},' in keys, "the shooting star by default"
   catalog = json.loads((ROOT / "selfdrive" / "carrot_settings.json").read_text())
   entry = next(p for p in catalog["params"] if p["name"] == CLUSTER_LANE_CHANGE_EFFECT_PARAM)
-  assert (entry["min"], entry["max"], entry["default"]) == (0, 1, 1)
+  assert (entry["min"], entry["max"], entry["default"]) == (0, 2, 2)
   assert entry["title"].endswith("(1)") and entry["etitle"].endswith("(1)") and entry["ctitle"].endswith("(1)")
   for key in ("descr", "edescr", "cdescr"):
-    assert "\n0: " in entry[key] and "\n1: " in entry[key], key
-  assert "별똥별" in entry["descr"] and "Shooting star" in entry["edescr"]
+    assert all(f"\n{v}: " in entry[key] for v in (0, 1, 2)), key
+  assert "끄기" in entry["descr"] and "앰비언트" in entry["descr"] and "별똥별" in entry["descr"]
+  assert "Off" in entry["edescr"] and "Ambient" in entry["edescr"] and "Shooting star" in entry["edescr"]
   sections = [s for c in catalog["menu"] for g in c["groups"] for s in g.get("groups", []) if s.get("id") == "HUD_BASIC"]
   params = sections[0]["params"]
   assert params.index(CLUSTER_LANE_CHANGE_EFFECT_PARAM) == params.index("ClusterHudDisplayMode") + 1
@@ -79,7 +81,7 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   reads = []
 
   class FakeParams:
-    values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 0, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 2, CLUSTER_LANE_CHANGE_COLOR_PARAM: 1}
+    values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 1, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 2, CLUSTER_LANE_CHANGE_COLOR_PARAM: 1}
 
     def get_int(self, key):
       reads.append(key)
@@ -91,14 +93,14 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   clock = [50.0]
   monkeypatch.setattr(cluster_live.time, "monotonic", lambda: clock[0])
   state = base_state()
-  assert (state.lane_change_effect, state.lane_change_trigger, state.lane_change_color) == (1, 1, 0), \
+  assert (state.lane_change_effect, state.lane_change_trigger, state.lane_change_color) == (2, 1, 0), \
     "the star, on openpilot's lane change, yellow"
   read = source._with_lane_change_effect(state)
-  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (0, 2, 1)
-  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 1, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 1,
+  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (1, 2, 1)
+  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 2, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 1,
                           CLUSTER_LANE_CHANGE_COLOR_PARAM: 0}
   clock[0] += 0.5
-  assert source._with_lane_change_effect(state).lane_change_effect == 0, "cached for a second"
+  assert source._with_lane_change_effect(state).lane_change_effect == 1, "cached for a second"
   clock[0] += 0.6
   assert source._with_lane_change_effect(state) is state, "back to the defaults, the state is passed through"
   assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_TRIGGER_PARAM,
@@ -109,16 +111,16 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   read = source._with_lane_change_effect(state)
   assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (0, 1, 2), \
     "a params build without one key: that one's default, the others read"
-  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 0, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 2,
+  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 1, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 2,
                           CLUSTER_LANE_CHANGE_COLOR_PARAM: KeyError("unknown")}
   clock[0] += 1.0
   read = source._with_lane_change_effect(state)
-  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (0, 2, 0), \
+  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (1, 2, 0), \
     "a params build without the colour key: yellow"
   source.params = None
   source._lane_change_effect_cache = None
   read = source._with_lane_change_effect(replace(state, lane_change_effect=0, lane_change_trigger=2, lane_change_color=2))
-  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (1, 1, 0), \
+  assert (read.lane_change_effect, read.lane_change_trigger, read.lane_change_color) == (2, 1, 0), \
     "no Params (a Mac run, or a params build without the keys): the defaults"
 
 
@@ -246,7 +248,7 @@ def test_star_travel_and_tail_follow_the_design():
   assert L3.star_tail_stops(color, 100.0) == stops, "never shorter than the design's tail"
 
 
-def test_the_shooting_star_is_the_default_and_0_is_the_ambient_curtain():
+def test_the_shooting_star_is_the_default_and_1_is_the_ambient_curtain():
   animator = L3.Layout3Animator(seed=1)
   star = run(animator, base_state(**LEFT), 0.5, 10)[-1]
   assert star.lane_effect == STAR and star.sparks, "nothing set: the shooting star"
@@ -254,6 +256,19 @@ def test_the_shooting_star_is_the_default_and_0_is_the_ambient_curtain():
   views = run(animator, base_state(**LEFT, lane_change_effect=L3.LANE_EFFECT_AMBIENT), 0.5, 10)
   assert all(v.lane_effect == L3.LANE_EFFECT_AMBIENT and v.sparks == () and v.star_sweep == 0.0 for v in views)
   assert views[-1].lane_phase == pytest.approx(0.5 * L3.CURTAIN_LOOP_RATE)
+
+
+def test_effect_0_disables_lane_change_effect_but_keeps_blindspot_collision():
+  for trigger in (0, 1, 2):
+    for case in (SIGNAL, WAITING, LEFT, RIGHT):
+      views = run(L3.Layout3Animator(seed=1), base_state(**case, lane_change_effect=0, lane_change_trigger=trigger),
+                  0.5, 10)
+      assert all(v.lane_effect == L3.LANE_EFFECT_OFF and v.lane_side is None and v.lane_phase == 0.0
+                 and v.sparks == () and v.star_travel == 0.0 and v.star_sweep == 0.0 for v in views), (trigger, case)
+  collision_views = run(L3.Layout3Animator(seed=1),
+                        base_state(left_signal=True, left_blindspot=True, lane_change_effect=0), 0.3, 10)
+  assert all(v.lane_effect == L3.LANE_EFFECT_OFF and v.collision is True and v.signal_side == "left"
+             and v.lane_side is None and v.sparks == () for v in collision_views)
 
 
 def test_shooting_star_loops_at_its_own_rate_on_the_signalled_side():
@@ -308,8 +323,8 @@ def test_collision_side_change_and_effect_change_reset_the_star():
   flipped = animator.update(replace(state, **RIGHT, left_signal=False), 101.0)
   assert flipped.lane_side == "right" and flipped.lane_phase == pytest.approx(0.1 * L3.STAR_LOOP_RATE)
   assert all(x >= MID for x, *_ in flipped.sparks), "the left side's sparks went with it"
-  ambient = animator.update(replace(state, lane_change_effect=0), 101.1)
-  assert ambient.lane_effect == 0 and ambient.sparks == ()
+  ambient = animator.update(replace(state, lane_change_effect=L3.LANE_EFFECT_AMBIENT), 101.1)
+  assert ambient.lane_effect == L3.LANE_EFFECT_AMBIENT and ambient.sparks == ()
   assert ambient.lane_phase == pytest.approx(0.1 * L3.CURTAIN_LOOP_RATE), "a switched effect starts its loop over"
   off = run(animator, replace(state, lane_change=None, lane_change_phase="idle", left_signal=False), 1.0, 10,
             start=101.2)[-1]
@@ -378,8 +393,8 @@ def test_layout3_draws_the_shooting_star_in_its_half(renderer_class):
     assert lit(image, (int(MID) + 4, 0, 1920, 30)) + lit(image, (1020, 0, 1920, 80)) == 0, "nothing on the right"
     assert lit(image, (head + 40, 8, 900, 60), step=1, threshold=60) > 3, "sparks under the tail"
     assert lit(image, (0, 0, head - 40, 50)) == 0, "nothing ahead of the head (above the lifted speed)"
-    ambient = frame(replace(state, lane_change_effect=0))
-    assert lit(ambient, (0, 0, 900, 70), step=4) > lit(image, (0, 0, 900, 70), step=4), "0 is the ambient curtain"
+    ambient = frame(replace(state, lane_change_effect=L3.LANE_EFFECT_AMBIENT))
+    assert lit(ambient, (0, 0, 900, 70), step=4) > lit(image, (0, 0, 900, 70), step=4), "1 is the ambient curtain"
     for _ in range(5):   # past the lane change's hold
       signal_only = frame(replace(state, lane_change=None, lane_change_phase="idle"))
     assert lit(signal_only, (0, 0, 900, 40), step=2) == 0, "a turn signal alone draws no star"

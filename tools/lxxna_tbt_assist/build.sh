@@ -9,7 +9,7 @@ ANDROID_JAR="$SDK_ROOT/platforms/android-35/android.jar"
 BUILD_DIR="$APP_DIR/build"
 DIST_DIR="$APP_DIR/dist"
 KEYSTORE="$BUILD_DIR/lxxna_release.jks"
-OUT_APK="$DIST_DIR/LXXNA_TBT_Assist-v1.0.3.apk"
+OUT_APK="$DIST_DIR/LXXNA_TBT_Assist-v1.0.4.apk"
 
 rm -rf "$BUILD_DIR/compiled" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" \
        "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"

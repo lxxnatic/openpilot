@@ -98,12 +98,12 @@ CLUSTER_DISPLAY_MODE_AR_NAVI = 5
 CLUSTER_DISPLAY_MODE_VISION = 6
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_BASIC
-# ClusterHudLaneChangeEffect: what display mode 3 draws along the top on the side openpilot changes lanes to. 0 the
-# "ambient" curtain, 1 the design's "shooting star": a glowing head with a tail and sparks (the default since
-# 2026-12-12).
+# ClusterHudLaneChangeEffect: what display modes 3-6 draw along the top on the side openpilot changes lanes to.
+# 0 off (blind-spot collision warning stays on), 1 the "ambient" curtain, 2 the design's "shooting star" (default).
 CLUSTER_LANE_CHANGE_EFFECT_PARAM = "ClusterHudLaneChangeEffect"
-CLUSTER_LANE_CHANGE_EFFECT_AMBIENT = 0
-CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 1
+CLUSTER_LANE_CHANGE_EFFECT_OFF = 0
+CLUSTER_LANE_CHANGE_EFFECT_AMBIENT = 1
+CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 2
 CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR
 # ClusterHudLaneChangeEffectTrigger: when display mode 3 runs that effect (asked for, 2026-12-14). 0 while a turn
 # signal is on (white), 1 only while openpilot's lane change is under way (white; the default, as since 2026-12-12),
@@ -402,9 +402,12 @@ def _normalize_choice(value: object, choices: tuple[int, ...], default: int) -> 
 
 
 def normalize_cluster_lane_change_effect(value: object) -> int:
-    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 1."""
-    return _normalize_choice(value, (CLUSTER_LANE_CHANGE_EFFECT_AMBIENT, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR),
-                             CLUSTER_LANE_CHANGE_EFFECT_DEFAULT)
+    """ClusterHudLaneChangeEffect as 0 (off), 1 (ambient) or 2 (shooting star); anything else is the default, 2."""
+    return _normalize_choice(
+        value,
+        (CLUSTER_LANE_CHANGE_EFFECT_OFF, CLUSTER_LANE_CHANGE_EFFECT_AMBIENT, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR),
+        CLUSTER_LANE_CHANGE_EFFECT_DEFAULT,
+    )
 
 
 def normalize_cluster_lane_change_trigger(value: object) -> int:

@@ -403,8 +403,106 @@ public class NavParserAndPriorityTest {
         check(AutoStartPolicy.shouldAutoStop(true, true, t0 + 90_000L, t0, 0L),
                 "auto-stop triggers at 90s unreachable");
 
+        // 23. Arrival pin detection & U-turn false-positive regressions.
+        eq(NavTextParser.detectTurnFromResourceId("com.skt.tmap.ku:id/tbt_goal_icon"), 201,
+                "resource id tbt_goal_icon -> arrive (201)");
+        eq(classifyArrivalPinScene("tmap_blue_pin", 0xFF245643, 0xFF1F90FF, true), 201,
+                "TMAP blue arrival pin on dark green banner");
+        eq(classifyArrivalPinScene("tmap_blue_pin", 0xFF181E28, 0xFF1F90FF, true), 201,
+                "TMAP blue arrival pin on dark banner");
+        eq(classifyArrivalPinScene("tmap_blue_pin", 0xFFF5F5F5, 0xFF1F90FF, true), 201,
+                "TMAP blue arrival pin on light banner");
+        eq(classifyArrivalPinScene("over_spilled_banner", 0xFF120607, 0xFF1F90FF, true), 201,
+                "TMAP blue arrival pin when crop spills past green banner onto dark bezel");
+        eq(classifyArrivalPinScene("naver_red_pin", 0xFF245643, 0xFFE53935, false), 201,
+                "Naver red arrival pin with white inner dot");
+        eq(classifyArrivalPinScene("mono_white_pin", 0xFF181E28, 0xFFFFFFFF, false), 201,
+                "Monochrome white arrival pin with dark hole");
+        check(classifyArrivalPinScene("wide_hangul_only", 0xFF245643, 0xFFFFFFFF, false) != 14,
+                "Wide isolated white glyphs must not classify as U-turn");
+        eq(classifyArrivalPinScene("wide_hangul_only", 0xFF245643, 0xFFFFFFFF, false), -1,
+                "Wide isolated white glyphs return unknown (-1)");
+        check(classifyArrivalPinScene("blue_circle", 0xFF245643, 0xFF1F90FF, false) != 201,
+                "Filled blue circle must not classify as arrival pin");
+        check(classifyArrivalPinScene("blue_square", 0xFF245643, 0xFF1F90FF, false) != 201,
+                "Filled blue square must not classify as arrival pin");
+
         // Print media payload line for optional cross-language Python check.
         System.out.println("ALL_PASSED:" + passed);
+    }
+
+    private static int classifyArrivalPinScene(String kind, int bg, int fg, boolean drawWhiteText) {
+        int w = "over_spilled_banner".equals(kind) ? 154 : 96;
+        int h = "over_spilled_banner".equals(kind) ? 178 : 120;
+        int[] px = new int[w * h];
+        Arrays.fill(px, bg);
+
+        if ("over_spilled_banner".equals(kind)) {
+            drawRect(px, w, h, 14, 16, 154, 164, 0xFF245643);
+            double cx = 77.0;
+            double cy = 66.0;
+            double r = 36.0;
+            drawCircle(px, w, h, cx, cy, r, fg);
+            drawTriangle(px, w, h, cx - 32.0, cy + 15.0, cx + 32.0, cy + 15.0, cx, 134.0, fg);
+            int white = 0xFFFFFFFF;
+            drawRect(px, w, h, 54, 58, 72, 63, white);
+            drawRect(px, w, h, 54, 63, 59, 74, white);
+            drawRect(px, w, h, 52, 74, 74, 78, white);
+            drawRect(px, w, h, 79, 58, 96, 62, white);
+            drawRect(px, w, h, 82, 62, 93, 72, white);
+            drawRect(px, w, h, 80, 74, 96, 78, white);
+        } else if ("tmap_blue_pin".equals(kind) || "naver_red_pin".equals(kind) || "mono_white_pin".equals(kind)) {
+            double cx = 48.0;
+            double cy = 44.0;
+            double r = 34.0;
+            drawCircle(px, w, h, cx, cy, r, fg);
+            drawTriangle(px, w, h, cx - 31.0, cy + 14.0, cx + 31.0, cy + 14.0, cx, 108.0, fg);
+            if (drawWhiteText) {
+                int white = 0xFFFFFFFF;
+                // Two horizontal glyph-like white blocks ("도착" silhouette inside the blue teardrop).
+                drawRect(px, w, h, 26, 36, 44, 41, white);
+                drawRect(px, w, h, 26, 41, 31, 52, white);
+                drawRect(px, w, h, 24, 52, 46, 56, white);
+                drawRect(px, w, h, 51, 36, 68, 40, white);
+                drawRect(px, w, h, 54, 40, 65, 50, white);
+                drawRect(px, w, h, 52, 52, 68, 56, white);
+            } else {
+                drawCircle(px, w, h, cx, cy, 12.0, "mono_white_pin".equals(kind) ? bg : 0xFFFFFFFF);
+            }
+        } else if ("wide_hangul_only".equals(kind)) {
+            // Wide horizontal two-character white strokes (~aspect 1.8) simulating bare "도착" text.
+            drawRect(px, w, h, 24, 47, 72, 52, fg);
+            drawRect(px, w, h, 24, 52, 31, 72, fg);
+            drawRect(px, w, h, 65, 52, 72, 72, fg);
+            drawRect(px, w, h, 38, 53, 44, 62, fg);
+            drawRect(px, w, h, 52, 53, 58, 62, fg);
+        } else if ("blue_circle".equals(kind)) {
+            drawCircle(px, w, h, 48.0, 60.0, 32.0, fg);
+        } else if ("blue_square".equals(kind)) {
+            drawRect(px, w, h, 18, 28, 78, 92, fg);
+        }
+        return TurnIconClassifier.classifyArgb(px, w, h).turnType;
+    }
+
+    private static void drawCircle(int[] px, int w, int h, double cx, double cy, double r, int color) {
+        double r2 = r * r;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                double dx = x - cx;
+                double dy = y - cy;
+                if (dx * dx + dy * dy <= r2) {
+                    px[y * w + x] = color;
+                }
+            }
+        }
+    }
+
+    private static void drawRect(int[] px, int w, int h, int x0, int y0, int x1, int y1, int color) {
+        for (int y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+            for (int x = Math.max(0, x0); x < Math.min(w, x1); x++) {
+                px[y * w + x] = color;
+            }
+        }
     }
 
     private static int classifySynthetic(String kind) {

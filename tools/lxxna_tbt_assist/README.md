@@ -12,8 +12,8 @@
 - **안전한 TBT 전용 수신(`tbtOnly`)**: `nRoadLimitSpeed`를 보내지 않으므로 도로 제한속도 오감속 없이 순수 TBT·도착 정보만 표시
 
 ## 설치 파일
-- 빌드된 APK: `dist/LXXNA_TBT_Assist-v1.0.3.apk` (Android 8.0 ~ 15 / API 26 ~ 35)
-- v1.0.0 / v1.0.1 / v1.0.2 설치 상태에서 삭제 없이 덮어쓰기 업데이트 가능합니다.
+- 빌드된 APK: `dist/LXXNA_TBT_Assist-v1.0.4.apk` (Android 8.0 ~ 15 / API 26 ~ 35)
+- v1.0.0 / v1.0.1 / v1.0.2 / v1.0.3 설치 상태에서 삭제 없이 덮어쓰기 업데이트 가능합니다.
 
 ## 처음 설정 방법
 1. APK를 스마트폰에 설치합니다.

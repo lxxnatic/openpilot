@@ -301,7 +301,7 @@ public final class BridgeStateStore {
     public String buildDiagnosticsReport(AppConfig config, long nowMs) {
         BridgeStatus st = snapshot(config, nowMs);
         StringBuilder sb = new StringBuilder(2048);
-        sb.append("=== LXXNA TBT Assist v1.0.3 진단 ===\n");
+        sb.append("=== LXXNA TBT Assist v1.0.4 진단 ===\n");
         sb.append("서비스: ").append(st.serviceRunning ? "실행 중" : "중지됨")
                 .append(" | IP: ").append(st.targetIp.isEmpty() ? "(없음)" : st.targetIp)
                 .append(" (").append(st.ipSource).append(")\n");

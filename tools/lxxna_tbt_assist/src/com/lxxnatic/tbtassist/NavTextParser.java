@@ -907,6 +907,9 @@ public final class NavTextParser {
         if (!hasNavPrefix) {
             return -1;
         }
+        if (low.contains("goal") || low.contains("dest") || low.contains("arrive")) {
+            return 201;
+        }
         return detectTurnType(local.replace('_', ' ').replace('-', ' '));
     }
 
