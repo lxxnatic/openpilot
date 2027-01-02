@@ -183,39 +183,68 @@ def test_lxxnatic_hud_realscale_no_overlap_in_worst_case(lxxnatic_env, layout_id
   assert badge_rect is not None
 
   boxes = _main_text_boxes(env.calls)
-  assert "108" in boxes and "D" in boxes and "110" in boxes
+  assert "108" in boxes and "110" in boxes
   assert "NORM" in boxes and "NAV" in boxes and "SOFT HOLD" in boxes
   assert "CPU 54°C" in boxes and "SR 15.2" in boxes and "VTURN 60" in boxes
 
   # Scrim textures + outlines are drawn for bright daylight readability
   scrim_calls = [c for c in env.calls if c[0] == "draw_texture_pro" and c[-1].r == 0]
-  assert len(scrim_calls) == 3
+  assert len(scrim_calls) == (3 if layout_id == 1 else 2)
 
-  # Speed and gear stay separated, and gear clears top-center eGPU pill
   sp = boxes["108"]
-  gear = boxes["D"]
-  assert gear[0] > sp[2]
-  assert gear[2] < badge_rect.x
-
-  # Mode and NAV never collide with each other or with set speed
   mode = boxes["NORM"]
   nav = boxes["NAV"]
   set_sp = boxes["110"]
+
   if layout_id == 1:
+    # Speed and gear stay separated, and gear clears top-center eGPU pill
+    assert "D" in boxes
+    gear = boxes["D"]
+    assert gear[0] > sp[2]
+    assert gear[2] < badge_rect.x
     assert nav[0] > mode[2]
     assert boxes["KM/H"][4] == pytest.approx(15.0)
     # Bottom-left SOFT HOLD auto-fits before bottom-center torque bar
     torque_left = 536 * 0.5 - env.module.LXXNATIC_LAYOUT_1.tbar_w * 0.5
     assert boxes["SOFT HOLD"][2] <= torque_left
   else:
+    assert "D" not in boxes
     assert "KM/H" not in boxes
-    assert mode[0] > set_sp[2]
-    assert nav[0] > set_sp[2]
+    assert not any(c[0] == "turn_intent" for c in env.calls)
+    assert not any(
+      c[0] == "draw_texture_pro" and "carrot_wheel" in getattr(c[1], "name", "")
+      for c in env.calls
+    )
+    # Left-edge confidence bar (conf_x=13, w=10, h=180 => x0=8.0, y0=30.0)
+    conf_tracks = [
+      c[1] for c in env.calls
+      if c[0] == "draw_rectangle_rounded"
+      and c[1].width == pytest.approx(10.0)
+      and c[1].height == pytest.approx(180.0)
+    ]
+    assert len(conf_tracks) == 1
+    assert conf_tracks[0].x == pytest.approx(8.0)
+    assert conf_tracks[0].y == pytest.approx(30.0)
+    conf_right = conf_tracks[0].x + conf_tracks[0].width
+    assert sp[0] > conf_right and set_sp[0] > conf_right
+    assert mode[0] > conf_right and nav[0] > conf_right
+    assert sp[2] < badge_rect.x
+    # Vertical left stack order: speed -> set speed -> mode -> nav
+    assert set_sp[1] > sp[3]
+    assert mode[1] > set_sp[3]
     assert nav[1] > mode[3]
+    # Bottom clearances around torque bar (268 +- 212/2 => 162..374)
+    lay2 = env.module.LXXNATIC_LAYOUT_2
+    torque_left = 536 * 0.5 - lay2.tbar_w * 0.5
+    torque_right = 536 * 0.5 + lay2.tbar_w * 0.5
+    assert nav[2] < torque_left
+    assert boxes["VTURN 60"][0] > torque_right
 
   # Top-right debug sits cleanly below clock (find clock by ':' presence)
   clock = next(v for k, v in boxes.items() if ":" in k)
   assert boxes["CPU 54°C"][1] > clock[3] - 2.0
+  if layout_id == 2:
+    assert boxes["SR 15.2"][1] > boxes["CPU 54°C"][3] - 2.0
 
 
 def test_draw_centered_zero_stroke_keeps_single_foreground_pass(lxxnatic_env):
@@ -496,7 +525,7 @@ def test_alert_renderer_lane_change_icon_side(monkeypatch):
 
 def test_unified_ext_badge_same_slot_and_style_for_egpu_and_jetson(lxxnatic_env):
   env = lxxnatic_env
-  for layout_id, expected_h, expected_y, expected_fs in ((1, 34.0, 22.0, 22.0), (2, 37.0, 23.0, 25.0)):
+  for layout_id, expected_h, expected_y, expected_fs in ((1, 34.0, 22.0, 22.0), (2, 36.0, 23.0, 25.0)):
     env.ui.lxxnatic_ui_layout = layout_id
     rects = {}
     for label, egpu, jetlink in (

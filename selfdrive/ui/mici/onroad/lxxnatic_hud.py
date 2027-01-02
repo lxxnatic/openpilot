@@ -2,13 +2,13 @@
 
 Selected via NewUi (no reboot required):
 - 0: Standard high-legibility layout (70px speed, 50px set speed/clock, bottom-right 70px wheel, bottom-center VTURN, bottom-left HOLD)
-- 1: Big-font high-legibility layout (90px speed, 50px set speed, 45px clock, bottom-left 70px wheel, bottom-center HOLD, bottom-right VTURN)
+- 1: Big-font high-legibility layout (90px speed, 66px set speed, 50px clock, left 10x180 confidence bar, 212x12 torque bar, bottom-center HOLD, bottom-right VTURN, gear & wheel hidden)
 
 Display-only presentation layer calibrated for the physical ~52mm comma 4 OLED:
 Asta Sans typography with crisp outline + drop shadow and subtle radial dark scrims for
 bright daylight readability, monochrome white + sky-blue (#8ADAFF) + warning yellow (#FCFF4D)
-palette, single top-center mutually-exclusive eGPU/jetSON badge, right-edge vertical
-confidence bar, bottom-center torque bar, and standalone steering wheel.
+palette, single top-center mutually-exclusive eGPU/jetSON badge, vertical confidence bar,
+bottom-center torque bar, and standalone steering wheel (Layout 1).
 """
 from __future__ import annotations
 
@@ -138,6 +138,17 @@ class LxxnaticLayoutSpec:
   ex_h: float
   scrim_alpha: float
   stroke_width: float
+  show_gear: bool = True
+  show_wheel: bool = True
+  gap_follow_set: bool = True
+  mode_explicit_pos: bool = False
+  px_x: float = 0.0
+  px_y: float = 0.0
+  px_size: float = 0.0
+  debug_cpu_y: float | None = None
+  debug_sr_y: float | None = None
+  conf_x: float | None = None
+  tbar_y: float = 224.0
 
 
 LXXNATIC_LAYOUT_1 = LxxnaticLayoutSpec(
@@ -160,20 +171,24 @@ LXXNATIC_LAYOUT_1 = LxxnaticLayoutSpec(
 
 LXXNATIC_LAYOUT_2 = LxxnaticLayoutSpec(
   layout_id=2,
-  speed_x=72.0, speed_y=45.0, speed_size=90.0, speed_left_margin=14.0, unit_size=0.0, unit_y_off=0.0,
-  gear_x=142.0, gear_y=36.0, gear_size=40.0, gear_min_gap=10.0,
-  set_speed_x=56.0, set_speed_y=112.0, set_speed_size=50.0, set_left_margin=16.0,
-  gap_x=56.0, gap_y=143.0, gap_scale=2.0,
-  mode_inline_nav=False, mode_x=136.0, mode_y=108.0, mode_size=25.0, nav_x=136.0, nav_y=136.0, nav_size=24.0,
+  speed_x=105.0, speed_y=45.0, speed_size=90.0, speed_left_margin=26.0, unit_size=0.0, unit_y_off=0.0,
+  gear_x=176.0, gear_y=36.0, gear_size=40.0, gear_min_gap=10.0,
+  set_speed_x=78.0, set_speed_y=113.0, set_speed_size=66.0, set_left_margin=24.0,
+  gap_x=76.0, gap_y=150.0, gap_scale=2.8,
+  mode_inline_nav=False, mode_x=75.0, mode_y=181.0, mode_size=27.0, nav_x=54.0, nav_y=215.0, nav_size=25.0,
   hold_centered=True, hold_x=0.0, hold_y=194.0, hold_size=35.0,
-  clock_right_off=74.0, clock_y=28.0, clock_size=45.0, clock_right_margin=18.0,
-  debug_right_off=70.0, debug_y=78.0, debug_size=22.0, debug_right_margin=18.0,
-  ext_max_bw_pad=220.0, egpu_size=25.0, egpu_h=37.0, egpu_y=23.0,
-  conf_w=6.5, conf_h=82.0, conf_y=144.0,
-  tbar_w=180.0, tbar_h=8.0,
-  vturn_centered=False, vturn_right_off=86.0, vturn_y=204.0, vturn_size=20.0, vturn_pill_h=30.0,
+  clock_right_off=76.0, clock_y=30.0, clock_size=50.0, clock_right_margin=14.0,
+  debug_right_off=76.0, debug_y=82.5, debug_size=25.0, debug_right_margin=14.0,
+  ext_max_bw_pad=220.0, egpu_size=25.0, egpu_h=36.0, egpu_y=23.0,
+  conf_w=10.0, conf_h=180.0, conf_y=120.0,
+  tbar_w=212.0, tbar_h=12.0,
+  vturn_centered=False, vturn_right_off=81.0, vturn_y=215.0, vturn_size=25.0, vturn_pill_h=30.0,
   wheel_from_right=False, wheel_x_off=56.0, wheel_y_off=46.0, wheel_size=70.0, ex_side=1, ex_h=36.0,
   scrim_alpha=0.58, stroke_width=1.0,
+  show_gear=False, show_wheel=False, gap_follow_set=False,
+  mode_explicit_pos=True, px_x=104.0, px_y=215.0, px_size=25.0,
+  debug_cpu_y=67.0, debug_sr_y=98.0,
+  conf_x=13.0,
 )
 
 LXXNATIC_LAYOUTS = {
@@ -395,11 +410,12 @@ class LxxnaticHud:
     if alpha <= 0.0:
       return
     # Soft dark radial scrims behind text/wheel clusters for midday bright-road readability
-    self._draw_scrim_ellipse(rect.x + 92.0, rect.y + 118.0, 156.0, 146.0, alpha)
+    self._draw_scrim_ellipse(rect.x + max(92.0, lay.speed_x + 4.0), rect.y + 118.0, 156.0, 146.0, alpha)
     self._draw_scrim_ellipse(rect.x + rect.width - 82.0, rect.y + 56.0, 114.0, 78.0, alpha * 0.88)
-    wcx = (rect.x + rect.width - lay.wheel_x_off) if lay.wheel_from_right else (rect.x + lay.wheel_x_off)
-    wcy = rect.y + rect.height - lay.wheel_y_off
-    self._draw_scrim_ellipse(wcx, wcy, 64.0, 58.0, alpha * 0.74)
+    if lay.show_wheel:
+      wcx = (rect.x + rect.width - lay.wheel_x_off) if lay.wheel_from_right else (rect.x + lay.wheel_x_off)
+      wcy = rect.y + rect.height - lay.wheel_y_off
+      self._draw_scrim_ellipse(wcx, wcy, 64.0, 58.0, alpha * 0.74)
 
   def _get_wheel_texture(self, critical: bool, fallback):
     attr = "_wheel_critical_tex" if critical else "_wheel_tex"
@@ -419,7 +435,8 @@ class LxxnaticHud:
     self._draw_turn_signal(rect)
     self._draw_speed_and_gear(rect, hud, lay)
     set_cx, set_w = self._draw_set_speed(rect, hud, lay)
-    self._draw_gap_bars(rect, hud, lay, set_cx)
+    gap_cx = set_cx if lay.gap_follow_set else (rect.x + lay.gap_x)
+    self._draw_gap_bars(rect, hud, lay, gap_cx)
     self._draw_mode_and_nav(rect, lay, set_cx + set_w * 0.5)
     self._draw_hold_badge(rect, hud, lay)
     self._draw_clock(rect, lay)
@@ -485,10 +502,11 @@ class LxxnaticHud:
       self._fonts.draw_centered(unit_txt, speed_cx, speed_cy + lay.unit_y_off, lay.unit_size, COLOR_MUTED, "semibold", 0.05,
                                 stroke=max(0.0, lay.stroke_width * 0.75))
 
-    gear_txt = hud._get_gear_text()
-    gw, _ = self._fonts.measure(gear_txt, lay.gear_size, "bold", 0.0)
-    gear_cx = max(rect.x + lay.gear_x, speed_cx + sw * 0.5 + lay.gear_min_gap + gw * 0.5)
-    self._fonts.draw_centered(gear_txt, gear_cx, rect.y + lay.gear_y, lay.gear_size, COLOR_TEXT, "bold", 0.0, stroke=lay.stroke_width)
+    if lay.show_gear:
+      gear_txt = hud._get_gear_text()
+      gw, _ = self._fonts.measure(gear_txt, lay.gear_size, "bold", 0.0)
+      gear_cx = max(rect.x + lay.gear_x, speed_cx + sw * 0.5 + lay.gear_min_gap + gw * 0.5)
+      self._fonts.draw_centered(gear_txt, gear_cx, rect.y + lay.gear_y, lay.gear_size, COLOR_TEXT, "bold", 0.0, stroke=lay.stroke_width)
 
   def _draw_set_speed(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> tuple[float, float]:
     if hud._engaged and hud.is_cruise_set:
@@ -578,7 +596,19 @@ class LxxnaticHud:
     px_badge = self._resolve_parallax_badge()
     sub_stroke = max(0.0, lay.stroke_width * 0.85)
 
-    if lay.mode_inline_nav:
+    if lay.mode_explicit_pos:
+      if entry is not None:
+        mode_text, mode_color = entry
+        self._fonts.draw_centered(mode_text, rect.x + lay.mode_x, rect.y + lay.mode_y, lay.mode_size, mode_color, "semibold", 0.04,
+                                  stroke=sub_stroke)
+      if show_nav:
+        self._fonts.draw_centered("NAV", rect.x + lay.nav_x, rect.y + lay.nav_y, lay.nav_size, COLOR_ACCENT, "semibold", 0.04,
+                                  stroke=sub_stroke)
+      if px_badge is not None:
+        px_text, px_color = px_badge
+        self._fonts.draw_centered(px_text, rect.x + lay.px_x, rect.y + lay.px_y, lay.px_size or lay.nav_size, px_color, "semibold", 0.04,
+                                  stroke=sub_stroke)
+    elif lay.mode_inline_nav:
       cursor_x = rect.x + lay.mode_x
       if entry is not None:
         mode_text, mode_color = entry
@@ -729,9 +759,11 @@ class LxxnaticHud:
     dbg_cx = min(rect.x + rect.width - lay.debug_right_off, rect.x + rect.width - lay.debug_right_margin - max(w1, w2) * 0.5)
     gap = lay.debug_size * 1.16
     cy = rect.y + lay.debug_y
+    cpu_cy = (rect.y + lay.debug_cpu_y) if lay.debug_cpu_y is not None else (cy - gap * 0.5)
+    sr_cy = (rect.y + lay.debug_sr_y) if lay.debug_sr_y is not None else (cy + gap * 0.5)
     sub_stroke = max(0.0, lay.stroke_width * 0.8)
-    self._fonts.draw_centered(cpu_txt, dbg_cx, cy - gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
-    self._fonts.draw_centered(sr_txt, dbg_cx, cy + gap * 0.5, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
+    self._fonts.draw_centered(cpu_txt, dbg_cx, cpu_cy, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
+    self._fonts.draw_centered(sr_txt, dbg_cx, sr_cy, lay.debug_size, COLOR_MUTED, "medium", 0.02, stroke=sub_stroke)
 
   def _update_confidence(self) -> float:
     if ui_state.status == UIStatus.DISENGAGED:
@@ -752,7 +784,8 @@ class LxxnaticHud:
     pct = self._update_confidence()
     bw = lay.conf_w
     bh = lay.conf_h
-    x0 = rect.x + rect.width - 11.0 - bw * 0.5
+    bar_cx = (rect.x + lay.conf_x) if lay.conf_x is not None else (rect.x + rect.width - 11.0)
+    x0 = bar_cx - bw * 0.5
     y0 = rect.y + lay.conf_y - bh * 0.5
     if lay.scrim_alpha > 0.0:
       rl.draw_rectangle_rounded(rl.Rectangle(x0 - 1.0, y0 - 1.0, bw + 2.0, bh + 2.0), 1.0, 6, rl.Color(0, 0, 0, 120))
@@ -796,7 +829,7 @@ class LxxnaticHud:
     if lay.vturn_centered:
       cx = rect.x + rect.width * 0.5
     else:
-      cx = min(rect.x + rect.width - lay.vturn_right_off, rect.x + rect.width - 20.0 - bw * 0.5)
+      cx = min(rect.x + rect.width - lay.vturn_right_off, rect.x + rect.width - 16.0 - bw * 0.5)
     cy = rect.y + lay.vturn_y
     pill = rl.Rectangle(cx - bw * 0.5, cy - bh * 0.5, bw, bh)
     roundness = min(1.0, 14.0 / bh)
@@ -806,7 +839,7 @@ class LxxnaticHud:
 
   def _draw_torque_bar(self, rect: rl.Rectangle, hud, lay: LxxnaticLayoutSpec) -> None:
     cx = rect.x + rect.width * 0.5
-    cy = rect.y + 224.0
+    cy = rect.y + lay.tbar_y
     bar_w = lay.tbar_w
     bar_h = lay.tbar_h
     x0 = cx - bar_w * 0.5
@@ -825,6 +858,8 @@ class LxxnaticHud:
 
   def draw_wheel(self, rect: rl.Rectangle, hud) -> None:
     lay = self._layout()
+    if not lay.show_wheel:
+      return
     cx = (rect.x + rect.width - lay.wheel_x_off) if lay.wheel_from_right else (rect.x + lay.wheel_x_off)
     cy = rect.y + rect.height - lay.wheel_y_off
     sz = lay.wheel_size
